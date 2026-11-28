@@ -37,16 +37,38 @@ export function withSessionId<T>(id: string, fn: () => Promise<T>): Promise<T> {
   return _sessionAls.run(id, fn);
 }
 
+/** The snapshot a fresh brain activation starts from. */
+function initialStatus(): ReportStatusInput {
+  return {
+    plugin: PLUGIN_ID,
+    state: "ok",
+    summary: "starting…",
+  };
+}
+
 /** Last status sent over the bus — replayed when a session attaches. */
-let _current: ReportStatusInput = {
-  plugin: PLUGIN_ID,
-  state: "ok",
-  summary: "starting…",
-};
+let _current: ReportStatusInput = initialStatus();
+
+/** Stable key of the last published payload, so a replay never re-publishes. */
+let _lastPublishedKey: string | undefined;
 
 /** Test seam: swap the reporter so mapping/republish can be checked without a bus. */
 export function _setStatusReporterForTests(reporter: StatusReporter): void {
   _reporter = reporter;
+  _lastPublishedKey = undefined;
+  _current = initialStatus();
+}
+
+/** Stable dedupe key for a status payload. */
+function statusKey(input: ReportStatusInput): string {
+  return JSON.stringify([
+    input.plugin,
+    input.state,
+    input.summary,
+    input.detail,
+    input.progress?.current,
+    input.progress?.total,
+  ]);
 }
 
 function defaultSummary(state: StatusState, version: string): string {
@@ -95,8 +117,15 @@ export function toReportStatus(
 
 function publishStatus(input: ReportStatusInput): void {
   _current = input;
-  // reportStatus() never rejects, but keep the log path defensive.
+  const key = statusKey(input);
+  // A replay of an unchanged snapshot must not touch the bus: every publish
+  // fans out into the TUI and triggers a render.
+  if (key === _lastPublishedKey) return;
+  _lastPublishedKey = key;
+  // reportStatus() never rejects, but keep the log path defensive. A rejection
+  // clears the key so a later replay can retry.
   void _reporter.reportStatus(input).catch((err) => {
+    _lastPublishedKey = undefined;
     _client?.app?.log({
       body: { service: "brain", level: "warn", message: "Status publish failed", extra: { error: String(err) } },
     }).catch(() => {});
@@ -113,7 +142,8 @@ export function setSessionId(id: string): void {
   if (id === _sessionId) return;
   _sessionId = id;
   // A TUI can attach after startup (restart/continue). Replay the retained
-  // snapshot so it never stays on an empty/"connecting" placeholder.
+  // snapshot so it never stays on an empty/"connecting" placeholder — the
+  // replay is deduped, so an unchanged snapshot does not publish again.
   publishStatus(_current);
 }
 
@@ -123,11 +153,17 @@ export function initStatus(client: PluginInput["client"], _directory: string): v
 
 /** Remove brain's row when the plugin unloads. */
 export function clearBrainStatus(): void {
-  void _reporter.clearStatus(PLUGIN_ID).catch((err) => {
-    _client?.app?.log({
-      body: { service: "brain", level: "warn", message: "Status clear failed", extra: { error: String(err) } },
-    }).catch(() => {});
-  });
+  void _reporter
+    .clearStatus(PLUGIN_ID)
+    .then(() => {
+      // The next identical status must publish again after a successful clear.
+      _lastPublishedKey = undefined;
+    })
+    .catch((err) => {
+      _client?.app?.log({
+        body: { service: "brain", level: "warn", message: "Status clear failed", extra: { error: String(err) } },
+      }).catch(() => {});
+    });
 }
 
 /**

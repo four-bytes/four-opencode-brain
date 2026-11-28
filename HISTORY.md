@@ -8,7 +8,10 @@
 
 ### Fixed
 
-- The TUI status row no longer starts in a permanent `connecting…` state after a restart: statuses are retained on the bus and the server replays its last snapshot when a session attaches.
+- The TUI status row no longer starts in a permanent `connecting…` state after a restart: the row is fed from the shared plugin bus and replenished from its retained status.
+- Status replay is deduped: a replayed snapshot with an unchanged payload no longer re-publishes, so an unchanged status cannot trigger a render. A successful clear resets the dedupe so the next identical status publishes again.
+- Brain's TUI no longer mounts the plugin-lib `StatusPanel`/`StatusLine`: on opencode 1.19.6 their `onMount` guard claim re-triggered the slot render and mounted the panel more than 10,000 times in under a second, freezing the TUI (reproduced with instrumentation). Brain keeps the shared `useServiceBus` subscription but holds the statuses in its own Solid signal — home shows every plugin status, the sidebar only warn/error/busy.
+- Rendering is read-only: the TUI never publishes a status. The report path stays in `src/status.ts` and is deduped against the last snapshot.
 
 ## v1.8.21 (2026-11-28)
 

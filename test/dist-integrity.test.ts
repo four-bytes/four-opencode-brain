@@ -5,6 +5,8 @@ import {
   toReportStatus,
   initVersion,
   setSessionId,
+  updateStatus,
+  clearBrainStatus,
   _setStatusReporterForTests,
 } from "../src/status";
 import type { ReportStatusInput, StatusReporter } from "@four-bytes/opencode-plugin-lib";
@@ -34,10 +36,10 @@ describe("dist-integrity", () => {
     expect(hasPackageJson).toBe(true);
   });
 
-  test("TUI bundle imports the status hook and guarded components from the plugin lib", () => {
+  test("TUI bundle subscribes through the shared bus", () => {
     const tui = readFileSync(TUI_DIST_PATH, "utf-8");
-    expect(tui).toContain("@four-bytes/opencode-plugin-lib/tui-components");
-    expect(tui).toContain("usePluginStatuses");
+    expect(tui).toContain("useServiceBus");
+    expect(tui).not.toContain("tui-components");
   });
 
   test("inlined progress/spinner artifacts are no longer emitted", () => {
@@ -46,34 +48,49 @@ describe("dist-integrity", () => {
   });
 });
 
-// Issue #255 — brain no longer renders its own status rows. The plugin-lib
-// components own the single-render guard; brain must mount each exactly once.
-describe("tui shared status components (#255)", () => {
+// Issue #255 — the plugin-lib guarded components could not be mounted safely on
+// opencode 1.19.6: their onMount guard claim remounted StatusPanel >10k times
+// in under a second, freezing the TUI. Brain renders its rows from the shared
+// status store instead and registers each slot exactly once.
+describe("tui status surface (#255)", () => {
   const src = readFileSync(join(import.meta.dir, "..", "src", "tui.tsx"), "utf-8");
   const count = (haystack: string, needle: string) => haystack.split(needle).length - 1;
 
-  test("mounts StatusPanel once on home and StatusLine once in the sidebar", () => {
-    expect(count(src, "<StatusPanel")).toBe(1);
-    expect(count(src, "<StatusLine")).toBe(1);
-    expect(src).toMatch(/home_bottom:\s*\(\)\s*=>\s*<StatusPanel/);
-    expect(src).toMatch(/sidebar_content:\s*\(\)\s*=>\s*<StatusLine/);
+  test("subscribes through the shared bus and keeps statuses in a Solid signal", () => {
+    expect(src).toMatch(/import\s*\{\s*createSignal\s*\}\s*from\s*"solid-js"/);
+    expect(src).toContain('useServiceBus("status", () => "plugin", "+"');
+    expect(src).toMatch(/home_bottom:\s*\(\)\s*=>\s*<BrainStatus \/>/);
+    expect(src).toMatch(/sidebar_content:\s*\(\)\s*=>\s*<BrainStatus lineOnly \/>/);
   });
 
-  test("subscribes through usePluginStatuses and imports the guarded components", () => {
-    expect(src).toContain("usePluginStatuses");
-    expect(src).toContain("@four-bytes/opencode-plugin-lib/tui-components");
-  });
-
-  test("no ad-hoc status row, progress bar or port discovery remains", () => {
-    expect(count(src, "<ProgressBar")).toBe(0);
-    expect(count(src, "<Spinner")).toBe(0);
-    expect(src).not.toContain("useServiceBus");
+  test("does not mount the looping plugin-lib guarded components", () => {
+    expect(count(src, "<StatusPanel")).toBe(0);
+    expect(count(src, "<StatusLine")).toBe(0);
+    expect(src).not.toContain("@four-bytes/opencode-plugin-lib/tui-components");
+    expect(src).not.toContain("usePluginStatuses");
+    expect(src).not.toContain("createRoot");
+    expect(src).not.toContain("createMemo");
     expect(src).not.toContain("status-port-");
   });
 
-  test("cannot get stuck on a permanent connection placeholder", () => {
+  test("no legacy progress bar, spinner or connection placeholder remains", () => {
+    expect(count(src, "<ProgressBar")).toBe(0);
+    expect(count(src, "<Spinner")).toBe(0);
     expect(src).not.toContain('"connecting…"');
-    expect(src).not.toContain("createSignal");
+  });
+
+  test("rendering is read-only: never mutates status and never imports ./status", () => {
+    for (const mutation of [
+      "updateStatus",
+      "reportStatus",
+      "publishStatus",
+      "setSessionId",
+      "clearBrainStatus",
+    ]) {
+      expect(src).not.toContain(mutation);
+    }
+    expect(src).not.toContain('"./status"');
+    expect(src).not.toContain("'./status'");
   });
 });
 
@@ -134,31 +151,71 @@ describe("brain status -> plugin-lib report (#255)", () => {
   });
 });
 
+function callsReporter(): { calls: ReportStatusInput[]; reporter: StatusReporter } {
+  const calls: ReportStatusInput[] = [];
+  const reporter: StatusReporter = {
+    async reportStatus(input) {
+      calls.push(input);
+    },
+    async clearStatus() {},
+  };
+  return { calls, reporter };
+}
+
 describe("session attach replays the retained status (#255 stuck-row fix)", () => {
-  test("setSessionId re-publishes the last status", () => {
+  test("setSessionId replay is idempotent", () => {
+    const { calls, reporter } = callsReporter();
+    _setStatusReporterForTests(reporter);
+
+    initVersion("9.9.9");
+    expect(calls.length).toBe(1);
+    expect(calls.at(-1)).toMatchObject({
+      plugin: "brain",
+      state: "ok",
+      summary: "v9.9.9 ready",
+    });
+
+    setSessionId("sess-a");
+    expect(calls.length).toBe(1);
+
+    setSessionId("sess-b");
+    expect(calls.length).toBe(1);
+
+    updateStatus("busy", { text: "x" });
+    expect(calls.length).toBe(2);
+
+    // Same payload again must not hit the bus.
+    updateStatus("busy", { text: "x" });
+    expect(calls.length).toBe(2);
+
+    // A changed payload publishes.
+    updateStatus("busy", { text: "y" });
+    expect(calls.length).toBe(3);
+  });
+
+  test("clearBrainStatus resets the publish dedupe", async () => {
     const calls: ReportStatusInput[] = [];
+    let clears = 0;
     const reporter: StatusReporter = {
       async reportStatus(input) {
         calls.push(input);
       },
-      async clearStatus() {},
+      async clearStatus() {
+        clears++;
+      },
     };
     _setStatusReporterForTests(reporter);
 
     initVersion("9.9.9");
-    expect(calls.at(-1)).toMatchObject({
-      plugin: "brain",
-      state: "ok",
-      summary: "v9.9.9 ready",
-    });
+    expect(calls.length).toBe(1);
 
-    const before = calls.length;
-    setSessionId("sess-after-restart");
-    expect(calls.length).toBe(before + 1);
-    expect(calls.at(-1)).toMatchObject({
-      plugin: "brain",
-      state: "ok",
-      summary: "v9.9.9 ready",
-    });
+    clearBrainStatus();
+    // clearStatus resolves asynchronously; let the reset run.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(clears).toBe(1);
+
+    // The identical status publishes again after a successful clear.
+    initVersion("9.9.9");
+    expect(calls.length).toBe(2);
   });
 });
