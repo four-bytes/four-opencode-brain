@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.8.20 (2026-11-28)
+
+### Changed
+
+- `src/logger.ts` log throttle now uses `createThrottle` from `@four-bytes/opencode-plugin-lib` v0.11.0 instead of a local `Map`; behaviour unchanged (60 s per key) (#252).
+
 ## v1.0.0 (2026-06-06)
 
 Phase 5: Polish & Release

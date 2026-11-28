@@ -2,14 +2,11 @@
 // Throttled, rate-limited console logger — captured by opencode session log
 // ---------------------------------------------------------------------------
 
+import { createThrottle } from "@four-bytes/opencode-plugin-lib";
+
 type LogLevel = "debug" | "info" | "warn" | "error";
 
-interface ThrottleState {
-  lastCall: number;
-  count: number;
-}
-
-const throttles = new Map<string, ThrottleState>();
+const logThrottle = createThrottle();
 let silent = false;
 let _logClient: any = null;
 let _startupLogged = false;
@@ -20,14 +17,7 @@ export function setLogClient(client: any): void {
 }
 
 function shouldLog(key: string, intervalMs: number = 60000): boolean {
-  const now = Date.now();
-  const state = throttles.get(key);
-  if (!state || now - state.lastCall > intervalMs) {
-    throttles.set(key, { lastCall: now, count: 1 });
-    return true;
-  }
-  state.count++;
-  return false;
+  return logThrottle.allow(key, { intervalMs });
 }
 
 export function setSilent(val: boolean): void {
