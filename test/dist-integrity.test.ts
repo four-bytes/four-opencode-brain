@@ -36,10 +36,13 @@ describe("dist-integrity", () => {
     expect(hasPackageJson).toBe(true);
   });
 
-  test("TUI bundle subscribes through the shared bus", () => {
+  test("TUI bundle subscribes through the shared bus and uses the shared components", () => {
     const tui = readFileSync(TUI_DIST_PATH, "utf-8");
     expect(tui).toContain("useServiceBus");
-    expect(tui).not.toContain("tui-components");
+    expect(tui).toContain("tui-components");
+    expect(tui).not.toContain("StatusPanel");
+    expect(tui).not.toContain("StatusLine");
+    expect(tui).not.toContain("usePluginStatuses");
   });
 
   test("inlined progress/spinner artifacts are no longer emitted", () => {
@@ -48,35 +51,35 @@ describe("dist-integrity", () => {
   });
 });
 
-// Issue #255 — the plugin-lib guarded components could not be mounted safely on
-// opencode 1.19.6: their onMount guard claim remounted StatusPanel >10k times
-// in under a second, freezing the TUI. Brain renders its rows from the shared
-// status store instead and registers each slot exactly once.
+// Issue #255 — decision option B: keep the server-side `reportStatus`/dedupe/
+// idempotent replay untouched and restore the pre-PR live status row. The row
+// owns Solid signals and is fed from the shared channel `status/plugin/brain`,
+// so the host renderer repaints it; no plugin-lib StatusPanel/StatusLine mount.
 describe("tui status surface (#255)", () => {
   const src = readFileSync(join(import.meta.dir, "..", "src", "tui.tsx"), "utf-8");
   const count = (haystack: string, needle: string) => haystack.split(needle).length - 1;
 
-  test("subscribes through the shared bus and keeps statuses in a Solid signal", () => {
-    expect(src).toMatch(/import\s*\{\s*createSignal\s*\}\s*from\s*"solid-js"/);
-    expect(src).toContain('useServiceBus("status", () => "plugin", "+"');
-    expect(src).toMatch(/home_bottom:\s*\(\)\s*=>\s*<BrainStatus \/>/);
-    expect(src).toMatch(/sidebar_content:\s*\(\)\s*=>\s*<BrainStatus lineOnly \/>/);
+  test("imports the renderer primitives and subscribes to status/plugin/brain", () => {
+    expect(src).toMatch(/import\s*\{\s*createSignal,\s*Show\s*\}\s*from\s*"solid-js"/);
+    expect(src).toContain('useServiceBus("status", () => "plugin", "brain"');
+  });
+
+  test("renders exactly one ProgressBar site and two Spinner sites", () => {
+    expect(count(src, "<ProgressBar")).toBe(1);
+    expect(count(src, "<StatusProgress")).toBe(2);
+    expect(count(src, "<Spinner")).toBe(2);
+    expect(src).toContain('"connecting…"');
   });
 
   test("does not mount the looping plugin-lib guarded components", () => {
     expect(count(src, "<StatusPanel")).toBe(0);
     expect(count(src, "<StatusLine")).toBe(0);
-    expect(src).not.toContain("@four-bytes/opencode-plugin-lib/tui-components");
     expect(src).not.toContain("usePluginStatuses");
     expect(src).not.toContain("createRoot");
     expect(src).not.toContain("createMemo");
     expect(src).not.toContain("status-port-");
-  });
-
-  test("no legacy progress bar, spinner or connection placeholder remains", () => {
-    expect(count(src, "<ProgressBar")).toBe(0);
-    expect(count(src, "<Spinner")).toBe(0);
-    expect(src).not.toContain('"connecting…"');
+    expect(src).not.toContain("discoverPollEndpoint");
+    expect(src).not.toContain("deriveProjectId");
   });
 
   test("rendering is read-only: never mutates status and never imports ./status", () => {

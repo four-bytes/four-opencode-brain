@@ -1,111 +1,169 @@
 /** @jsxImportSource @opentui/solid */
 
-import { createSignal } from "solid-js";
-import type { TuiPlugin } from "@opencode-ai/plugin/tui";
+import { createSignal, Show } from "solid-js";
+import type { TuiPlugin, TuiPluginApi } from "@opencode-ai/plugin/tui";
+import type { RGBA } from "@opentui/core";
 import { useServiceBus } from "@four-bytes/opencode-plugin-lib/tui";
+import { ProgressBar, Spinner } from "@four-bytes/opencode-plugin-lib/tui-components";
 import type { PluginStatus } from "@four-bytes/opencode-plugin-lib/tui";
 
-const STATUS_SYMBOL: Record<PluginStatus["state"], string> = {
-  ok: "✓",
-  warn: "⚠",
-  error: "✗",
-  busy: "⟳",
-};
-
-const SEVERITY: Record<PluginStatus["state"], number> = { busy: 0, error: 1, warn: 2, ok: 3 };
-const STATES = new Set<string>(["ok", "warn", "error", "busy"]);
-
-/** One row per plugin status, severity-sorted; the sidebar hides `ok` rows. */
-export function statusRows(statuses: PluginStatus[], lineOnly = false): PluginStatus[] {
-  const rows = lineOnly ? statuses.filter((status) => status.state !== "ok") : statuses;
-  return [...rows].sort(
-    (a, b) => SEVERITY[a.state] - SEVERITY[b.state] || (a.plugin < b.plugin ? -1 : a.plugin > b.plugin ? 1 : 0),
-  );
+/** Pure mapping from the shared plugin status payload to the row's view state. */
+export interface StatusView {
+  statusText: string;
+  version?: string;
+  current: number;
+  total: number;
+  tone: "success" | "warning" | "error";
+  busy: boolean;
+  hasError: boolean;
 }
 
-export function statusRowText(status: PluginStatus): string {
-  const progress = status.progress ? ` ${status.progress.current}/${status.progress.total}` : "";
-  return `${STATUS_SYMBOL[status.state]} ${status.plugin}: ${status.summary}${progress}`;
+const VERSION_RE = /^v?(\d+\.\d+\.\d+)/;
+
+/** True for the plugin-lib clear payload (`{ plugin, cleared: true, ts }`). */
+export function isStatusCleared(raw: unknown): boolean {
+  return !!raw && typeof raw === "object" && (raw as { cleared?: unknown }).cleared === true;
 }
 
-/** Apply one `status/plugin/+` bus payload to the retained list. */
-export function mergeStatus(list: PluginStatus[], raw: unknown): PluginStatus[] {
-  const envelope = raw && typeof raw === "object" && "payload" in raw ? (raw as { payload: unknown }).payload : raw;
-  if (!envelope || typeof envelope !== "object") return list;
-  const data = envelope as Record<string, unknown>;
-
-  if (data.cleared === true) {
-    if (typeof data.plugin !== "string") return list;
-    return list.filter((status) => status.plugin !== data.plugin);
+export function statusView(data: PluginStatus): StatusView {
+  const version = data.summary.match(VERSION_RE)?.[1];
+  const progress = data.progress;
+  const current =
+    typeof progress?.current === "number" && Number.isFinite(progress.current) ? progress.current : 0;
+  const total =
+    typeof progress?.total === "number" && Number.isFinite(progress.total) && progress.total > 0
+      ? progress.total
+      : 0;
+  if (data.state === "error") {
+    return { statusText: data.summary || "error occurred", current: 0, total: 0, tone: "error", busy: false, hasError: true, version };
   }
-
-  if (typeof data.plugin !== "string" || !STATES.has(String(data.state)) || typeof data.summary !== "string") {
-    return list;
+  if (data.state === "busy") {
+    return { statusText: data.summary || "working…", current, total, tone: "warning", busy: true, hasError: false, version };
   }
+  if (data.state === "warn") {
+    return { statusText: data.summary || "warning", current: 0, total: 0, tone: "warning", busy: false, hasError: false, version };
+  }
+  return { statusText: data.summary || "ready", current: 0, total: 0, tone: "success", busy: false, hasError: false, version };
+}
 
-  const status: PluginStatus = {
-    plugin: data.plugin,
-    state: data.state as PluginStatus["state"],
-    summary: data.summary.replace(/\s+/g, " ").trim(),
-    ts: typeof data.ts === "number" && Number.isFinite(data.ts) ? data.ts : Date.now(),
+function BrainStatusBar(props: { variant: "sidebar" | "home"; api: TuiPluginApi }) {
+  const [statusText, setStatusText] = createSignal("connecting…");
+  const [version, setVersion] = createSignal("");
+  const [current, setCurrent] = createSignal(0);
+  const [total, setTotal] = createSignal(0);
+  const [fg, setFg] = createSignal<string | RGBA>("");
+  const [busy, setBusy] = createSignal(false);
+  const [hasError, setHasError] = createSignal(false);
+  const [hasStatus, setHasStatus] = createSignal(false);
+
+  const theme = () => props.api.theme.current;
+  // Push-only bus: "connecting" means no status has arrived yet. The old HTTP
+  // poll fallback is gone, so wall-clock staleness would wrongly mask a final
+  // ok/warn/error summary.
+  const connecting = () => !hasStatus();
+  const showProgress = () => busy() && current() > 0 && total() > 0;
+
+  const handleStatus = (data: unknown) => {
+    if (isStatusCleared(data)) {
+      setHasStatus(false);
+      setVersion("");
+      setStatusText("connecting…");
+      setCurrent(0);
+      setTotal(0);
+      setBusy(false);
+      setHasError(false);
+      setFg("");
+      return;
+    }
+    try {
+      const view = statusView(data as PluginStatus);
+      setHasStatus(true);
+      if (view.version) setVersion(view.version);
+      setHasError(view.hasError);
+      setBusy(view.busy);
+      setStatusText(view.statusText);
+      setCurrent(view.current);
+      setTotal(view.total);
+      setFg(view.tone === "error" ? theme().error : view.tone === "warning" ? theme().warning : theme().success);
+    } catch {
+      setBusy(false);
+      setStatusText("error occurred");
+      setFg(theme().error);
+      setHasError(true);
+    }
   };
-  const progress = data.progress as { current?: unknown; total?: unknown } | undefined;
-  if (
-    progress &&
-    typeof progress.current === "number" &&
-    typeof progress.total === "number" &&
-    Number.isFinite(progress.total) &&
-    progress.total > 0
-  ) {
-    status.progress = {
-      current: Math.min(Math.max(progress.current, 0), progress.total),
-      total: progress.total,
-    };
-  }
 
-  return [...list.filter((entry) => entry.plugin !== status.plugin), status];
-}
+  // Brain publishes on the shared plugin-lib status channel `status/plugin/brain`.
+  // The callback writes Solid signals owned by this mounted component, so the host
+  // renderer repaints the row on every update — the pre-PR behaviour.
+  useServiceBus("status", () => "plugin", "brain", (payload) => {
+    handleStatus(payload);
+  });
 
-/**
- * Brain's TUI status surface.
- *
- * The shared plugin-lib `StatusPanel`/`StatusLine` could not be mounted here:
- * their `onMount` guard claim re-triggered the slot render and mounted the
- * component >10,000 times in under a second on opencode 1.19.6 (reproduced),
- * freezing the TUI. Brain keeps the shared bus subscription but keeps the
- * statuses in its own Solid signal, so the host renderer tracks updates.
- *
- * Rendering only reads the signal and never publishes.
- */
-function BrainStatus(props: { lineOnly?: boolean }) {
-  const [statuses, setStatuses] = createSignal<PluginStatus[]>([]);
-  try {
-    useServiceBus("status", () => "plugin", "+", (payload) => {
-      setStatuses((current) => mergeStatus(current, payload));
-    });
-  } catch {
-    // A dead transport must not hide the status surface.
-  }
+  const indicatorColor = () => (connecting() ? theme().error : hasError() ? theme().error : fg());
+  const textColor = () => (connecting() ? theme().error : theme().textMuted);
 
-  const rows = statusRows(statuses(), props.lineOnly === true);
-  if (rows.length === 0) {
-    return props.lineOnly === true ? null : <text fg="#888">No plugin status</text>;
-  }
+  // Single ProgressBar render site shared by both variants. Keeping the bar in
+  // one declaration makes a second (orphan) mount in either variant impossible.
+  const StatusProgress = (p: { barWidth: number }) => (
+    <ProgressBar
+      current={current()}
+      total={total()}
+      showLabel={false}
+      width="auto"
+      barWidth={p.barWidth}
+      fillBg="#aaa"
+      fillFg="#000"
+    />
+  );
+
   return (
-    <box flexDirection="column" width="100%">
-      {rows.map((status) => (
-        <text>{statusRowText(status)}</text>
-      ))}
+    <box width="100%">
+      <Show when={props.variant === "sidebar"}>
+        <box width="100%" flexDirection="column">
+          <box flexDirection="row">
+            <text fg={theme().text}><b>Brain</b></text>
+            <text fg={theme().textMuted}> 🧠 {version()}</text>
+          </box>
+          <box width="100%" flexDirection="row" justifyContent="space-between">
+            <box flexDirection="row" flexShrink={1}>
+              {busy() ? <Spinner fg={fg()} /> : <text fg={indicatorColor()}>•</text>}
+              <text fg={textColor()}> {connecting() ? "connecting…" : statusText()}</text>
+              <Show when={showProgress()}>
+                <text fg={theme().textMuted}> {current()}/{total()}</text>
+              </Show>
+            </box>
+            <Show when={showProgress()}>
+              <box flexShrink={0}>
+                <StatusProgress barWidth={12} />
+              </box>
+            </Show>
+          </box>
+        </box>
+      </Show>
+      <Show when={props.variant === "home"}>
+        <box width="100%" flexDirection="row" justifyContent="center">
+          <text fg={theme().textMuted}>🧠 {version()} </text>
+          {busy() ? <Spinner fg={fg()} /> : <text fg={indicatorColor()}>•</text>}
+          <text fg={textColor()}> {connecting() ? "connecting…" : statusText()}</text>
+          <Show when={showProgress()}>
+            <text fg={theme().textMuted}> </text>
+            <StatusProgress barWidth={10} />
+          </Show>
+        </box>
+      </Show>
     </box>
   );
 }
+
+export { BrainStatusBar };
 
 const tui: TuiPlugin = (api) => {
   api.slots.register({
     order: 60,
     slots: {
-      sidebar_content: () => <BrainStatus lineOnly />,
-      home_bottom: () => <BrainStatus />,
+      sidebar_content: () => <BrainStatusBar api={api} variant="sidebar" />,
+      home_bottom: () => <BrainStatusBar api={api} variant="home" />,
     },
   });
   return Promise.resolve();
