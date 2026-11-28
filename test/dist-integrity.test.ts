@@ -43,3 +43,58 @@ describe("dist-integrity", () => {
     expect(existsSync(SPINNER_DIST_PATH)).toBe(false);
   });
 });
+
+// Issue #133 — the Brain status bar must have exactly one ProgressBar render
+// site, mounted at most once per variant, so the duplicate/orphan bar reported
+// for the non-centered sidebar cannot come back.
+describe("tui ProgressBar render guard (#133)", () => {
+  const src = readFileSync(join(import.meta.dir, "..", "src", "tui.tsx"), "utf-8");
+  const count = (haystack: string, needle: string) => haystack.split(needle).length - 1;
+  const sidebarStart = src.indexOf('props.variant === "sidebar"');
+  const homeStart = src.indexOf('props.variant === "home"');
+  const sidebarBranch = src.slice(sidebarStart, homeStart);
+  const homeBranch = src.slice(homeStart);
+
+  test("variant branches are locatable", () => {
+    expect(sidebarStart).toBeGreaterThan(-1);
+    expect(homeStart).toBeGreaterThan(sidebarStart);
+  });
+
+  test("declares exactly one ProgressBar render site", () => {
+    expect(count(src, "<ProgressBar")).toBe(1);
+  });
+
+  test("the ProgressBar lives in the shared StatusProgress helper", () => {
+    const helperStart = src.indexOf("const StatusProgress");
+    expect(helperStart).toBeGreaterThan(-1);
+    const helperEnd = src.indexOf("return (", helperStart);
+    expect(count(src.slice(helperStart, helperEnd), "<ProgressBar")).toBe(1);
+  });
+
+  test("sidebar and home each mount StatusProgress exactly once", () => {
+    expect(count(sidebarBranch, "<StatusProgress")).toBe(1);
+    expect(count(homeBranch, "<StatusProgress")).toBe(1);
+  });
+
+  test("no orphan ProgressBar exists outside the StatusProgress helper", () => {
+    const helperStart = src.indexOf("const StatusProgress");
+    const helperEnd = src.indexOf("return (", helperStart);
+    expect(count(src.slice(0, helperStart) + src.slice(helperEnd), "<ProgressBar")).toBe(0);
+  });
+
+  test("both StatusProgress mounts sit behind the showProgress() guard", () => {
+    expect(count(src, "<StatusProgress")).toBe(2);
+    for (const [name, branch] of [
+      ["sidebar", sidebarBranch],
+      ["home", homeBranch],
+    ] as const) {
+      const mount = branch.indexOf("<StatusProgress");
+      expect(mount).toBeGreaterThan(-1);
+      const guard = branch.lastIndexOf("<Show when={showProgress()}>", mount);
+      expect(guard).toBeGreaterThan(-1);
+      const guardEnd = branch.indexOf("</Show>", guard);
+      // The mount must fall inside the guard block of its own variant branch.
+      expect(guardEnd, `${name} mount not wrapped by showProgress()`).toBeGreaterThan(mount);
+    }
+  });
+});

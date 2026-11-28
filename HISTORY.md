@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.8.21 (2026-11-28)
+
+### Fixed
+
+- TUI status bar rendered a duplicate `ProgressBar` in the non-centered `sidebar` variant. Both variants now mount the bar through the single shared `StatusProgress` helper, each behind its own `showProgress()` guard (#133, #254).
+
 ## v1.8.20 (2026-11-28)
 
 ### Changed

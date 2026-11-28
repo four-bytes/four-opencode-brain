@@ -108,6 +108,20 @@ function BrainStatusBar(props: { variant: "sidebar" | "home"; api: TuiPluginApi;
   const indicatorColor = () => connecting() ? theme().error : (hasError() ? theme().error : fg());
   const textColor = () => connecting() ? theme().error : theme().textMuted;
 
+  // Single ProgressBar render site shared by both variants. Keeping the bar in
+  // one declaration makes a second (orphan) mount in either variant impossible.
+  const StatusProgress = (p: { barWidth: number }) => (
+    <ProgressBar
+      current={current()}
+      total={total()}
+      showLabel={false}
+      width="auto"
+      barWidth={p.barWidth}
+      fillBg="#aaa"
+      fillFg="#000"
+    />
+  );
+
   return (
     <box width="100%">
       <Show when={props.variant === "sidebar"}>
@@ -127,7 +141,7 @@ function BrainStatusBar(props: { variant: "sidebar" | "home"; api: TuiPluginApi;
             </box>
             <Show when={showProgress()}>
               <box flexShrink={0}>
-                <ProgressBar current={current()} total={total()} showLabel={false} width="auto" barWidth={12} fillBg="#aaa" fillFg="#000" />
+                <StatusProgress barWidth={12} />
               </box>
             </Show>
           </box>
@@ -141,7 +155,7 @@ function BrainStatusBar(props: { variant: "sidebar" | "home"; api: TuiPluginApi;
           <text fg={textColor()}> {connecting() ? "connecting…" : statusText()}</text>
           <Show when={showProgress()}>
             <text fg={theme().textMuted}> </text>
-            <ProgressBar current={current()} total={total()} showLabel={false} width="auto" barWidth={10} fillBg="#aaa" fillFg="#000" />
+            <StatusProgress barWidth={10} />
           </Show>
         </box>
       </Show>
