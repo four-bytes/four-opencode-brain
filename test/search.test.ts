@@ -6,7 +6,7 @@ import { expect, test, beforeAll, afterAll, describe } from "bun:test";
 import { Database } from "bun:sqlite";
 import { sessionCache } from "../src/cache";
 import { createSchema, generateId, hashContent } from "../src/schema";
-import { brainSearch } from "../src/search/unified";
+import { brainSearch, formatSearchResults } from "../src/search/unified";
 import type { SearchResult } from "../src/search/unified";
 
 // ---------------------------------------------------------------------------
@@ -557,6 +557,81 @@ describe("brainSearch — structured filters object", () => {
     expect(results.length).toBeGreaterThanOrEqual(1);
     for (const r of results) {
       expect(r.source_path).toMatch(/\.ts$/);
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// E: source/freshness + compact formatting
+// ---------------------------------------------------------------------------
+
+describe("brainSearch — source/freshness + compact format", () => {
+  test("document result carries source path and freshness", async () => {
+    const results = await brainSearch(db, "greet", {
+      contentType: "document",
+      limit: 10,
+    });
+
+    expect(results.length).toBeGreaterThanOrEqual(1);
+    expect(results[0].source).toMatch(/hello\.ts$/);
+    expect(results[0].freshness).toBeTruthy();
+  });
+
+  test("memory result carries memory-prefixed source and freshness", async () => {
+    const results = await brainSearch(db, "FTS5", {
+      contentType: "memory",
+      limit: 10,
+    });
+
+    expect(results.length).toBeGreaterThanOrEqual(1);
+    expect(results[0].source?.startsWith("memory")).toBe(true);
+    expect(results[0].freshness).toBeTruthy();
+  });
+
+  test("knowledge result carries knowledge-prefixed source and freshness", async () => {
+    const results = await brainSearch(db, "memory leak", {
+      contentType: "knowledge",
+      limit: 10,
+    });
+
+    expect(results.length).toBeGreaterThanOrEqual(1);
+    expect(results[0].source?.startsWith("knowledge")).toBe(true);
+    expect(results[0].freshness).toBeTruthy();
+  });
+
+  test("compact default exposes exactly the compact keys", async () => {
+    const results = await brainSearch(db, "greet", {
+      contentType: "document",
+      limit: 10,
+    });
+    const compact = formatSearchResults(results);
+
+    expect(compact.length).toBeGreaterThanOrEqual(1);
+    const expectedKeys = ["id", "type", "title", "source", "freshness", "excerpt"];
+    for (const item of compact as any[]) {
+      expect(Object.keys(item).sort()).toEqual([...expectedKeys].sort());
+      expect(item).not.toHaveProperty("metadata");
+      expect(item).not.toHaveProperty("score");
+      expect(item).not.toHaveProperty("content_type");
+      expect(item).not.toHaveProperty("source_path");
+      expect(typeof item.source).toBe("string");
+      expect(item.source.length).toBeGreaterThan(0);
+      expect(typeof item.freshness).toBe("string");
+      expect(item.freshness.length).toBeGreaterThan(0);
+    }
+  });
+
+  test("full format keeps content_type and drops type", async () => {
+    const results = await brainSearch(db, "greet", {
+      contentType: "document",
+      limit: 10,
+    });
+    const full = formatSearchResults(results, "full");
+
+    expect(full.length).toBeGreaterThanOrEqual(1);
+    for (const item of full as SearchResult[]) {
+      expect(typeof item.content_type).toBe("string");
+      expect(item).not.toHaveProperty("type");
     }
   });
 });

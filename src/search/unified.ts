@@ -42,6 +42,42 @@ export interface SearchResult {
   source_path?: string;
   project_hash?: string;
   metadata?: Record<string, unknown>;
+  /** Human-visible origin: file path, `memory:<type>`, `knowledge:<entity_type>` */
+  source?: string;
+  /** ISO-ish date string from DB */
+  freshness?: string;
+}
+
+export type SearchDetail = "compact" | "full";
+
+export interface CompactSearchResult {
+  id: string;
+  type: SearchResult["content_type"];
+  title: string;
+  source: string;
+  freshness: string;
+  excerpt: string;
+}
+
+/**
+ * Project search results into a compact shape (default) or return them as-is.
+ *
+ * Compact items intentionally omit metadata, score, project_hash and use
+ * `type` instead of `content_type`.
+ */
+export function formatSearchResults(
+  results: SearchResult[],
+  detail: SearchDetail = "compact",
+): SearchResult[] | CompactSearchResult[] {
+  if (detail === "full") return results;
+  return results.map((r) => ({
+    id: r.id,
+    type: r.content_type,
+    title: r.title,
+    source: r.source ?? "unknown",
+    freshness: r.freshness ?? "unknown",
+    excerpt: r.excerpt,
+  }));
 }
 
 // ---------------------------------------------------------------------------
@@ -125,7 +161,8 @@ function ftsSearchDocuments(
            snippet(documents_fts, 1, '<mark>', '</mark>', '...', 40) AS excerpt,
            'document' AS content_type,
            d.path AS source_path,
-           d.project_hash
+           d.project_hash,
+           d.created_at AS freshness
     FROM documents_fts f
     JOIN documents d ON d.rowid = f.rowid
     WHERE documents_fts MATCH ?
@@ -159,6 +196,7 @@ function ftsSearchDocuments(
       excerpt: string;
       content_type: "document";
       source_path: string;
+      freshness: string | null;
     }>;
     return rows.map((r) => ({
       id: r.id,
@@ -167,6 +205,8 @@ function ftsSearchDocuments(
       score: 0,
       content_type: "document" as const,
       source_path: r.source_path ?? undefined,
+      source: r.source_path ?? "document",
+      freshness: r.freshness ?? undefined,
       project_hash: (r as any).project_hash ?? undefined,
     }));
   } catch {
@@ -188,6 +228,8 @@ function ftsSearchMemories(
     SELECT m.id, m.title,
            snippet(memories_fts, 1, '<mark>', '</mark>', '...', 40) AS excerpt,
            'memory' AS content_type,
+           m.type AS mem_type,
+           m.date AS freshness,
            1.0 / (julianday('now') - julianday(m.date) + 1.0) *
            CASE WHEN m.type = 'decision' THEN 2.0 ELSE 1.0 END AS sort_score
     FROM memories_fts f
@@ -210,6 +252,8 @@ function ftsSearchMemories(
       title: string;
       excerpt: string;
       content_type: "memory";
+      mem_type: string | null;
+      freshness: string;
     }>;
     return rows.map((r) => ({
       id: r.id,
@@ -217,6 +261,8 @@ function ftsSearchMemories(
       excerpt: stripMarkTags(r.excerpt),
       score: 0,
       content_type: "memory" as const,
+      freshness: r.freshness,
+      source: "memory:" + (r.mem_type ?? "memory"),
     }));
   } catch {
     return [];
@@ -238,7 +284,8 @@ function ftsSearchKnowledge(
            k.title,
            snippet(entries_fts, 1, '<mark>', '</mark>', '...', 40) AS excerpt,
            'knowledge' AS content_type,
-           k.entity_type
+           k.entity_type,
+           coalesce(k.updated_at, k.created_at) AS freshness
     FROM entries_fts f
     JOIN knowledge_entries k ON k.rowid = f.rowid
     WHERE entries_fts MATCH ?
@@ -263,6 +310,7 @@ function ftsSearchKnowledge(
       excerpt: string;
       content_type: "knowledge";
       entity_type: string | null;
+      freshness: string | null;
     }>;
     return rows.map((r) => ({
       id: r.id,
@@ -270,6 +318,8 @@ function ftsSearchKnowledge(
       excerpt: stripMarkTags(r.excerpt),
       score: 0,
       content_type: "knowledge" as const,
+      source: "knowledge:" + (r.entity_type ?? "knowledge"),
+      freshness: r.freshness ?? undefined,
       metadata: { entity_type: r.entity_type ?? undefined },
     }));
   } catch {
@@ -337,7 +387,8 @@ async function searchVec0(
     const chunkRows = db
       .query(
         `SELECT c.id, c.content, c.symbol, c.chunk_type, c.start_line, c.end_line,
-                c.chunk_index, c.kind, d.path AS source_path, d.title AS doc_title
+                c.chunk_index, c.kind, d.path AS source_path, d.title AS doc_title,
+                c.created_at AS freshness
          FROM chunks c
          JOIN documents d ON d.id = c.document_id
          WHERE c.id IN (${placeholders})`,
@@ -353,6 +404,7 @@ async function searchVec0(
       kind: string | null;
       source_path: string;
       doc_title: string;
+      freshness: string | null;
     }>;
 
     const chunkMap = new Map(chunkRows.map((r) => [r.id, r]));
@@ -382,6 +434,8 @@ async function searchVec0(
         score: Math.max(0, 1 - row.distance),
         content_type: "chunk" as const,
         source_path: chunk.source_path ?? undefined,
+        source: chunk.source_path ?? undefined,
+        freshness: chunk.freshness ?? undefined,
         metadata: {
           kind: chunk.kind ?? undefined,
           chunk_type: chunk.chunk_type,
@@ -410,7 +464,8 @@ function searchChunksFallback(
     let sql = `
       SELECT c.id, c.chunk_index, c.content, c.symbol, c.kind,
              c.chunk_type, c.start_line, c.end_line,
-             d.path AS source_path, d.title AS doc_title
+             d.path AS source_path, d.title AS doc_title,
+             c.created_at AS freshness
       FROM chunks c
       JOIN documents d ON d.id = c.document_id
       WHERE c.content LIKE ?
@@ -452,6 +507,7 @@ function searchChunksFallback(
       end_line: number | null;
       source_path: string;
       doc_title: string;
+      freshness: string | null;
     }>;
 
     return rows.map((r) => {
@@ -465,6 +521,8 @@ function searchChunksFallback(
         score: 0,
         content_type: "chunk" as const,
         source_path: r.source_path ?? undefined,
+        source: r.source_path ?? undefined,
+        freshness: r.freshness ?? undefined,
         metadata: {
           kind: r.kind ?? undefined,
           chunk_type: r.chunk_type,
@@ -537,7 +595,8 @@ function ftsSearchSymbols(
            'symbol' AS content_type,
            s.file_path AS source_path,
            s.project_hash,
-           s.kind
+           s.kind,
+           s.created_at AS freshness
     FROM symbols_fts f
     JOIN symbols s ON s.rowid = f.rowid
     WHERE symbols_fts MATCH ?
@@ -565,6 +624,7 @@ function ftsSearchSymbols(
       source_path: string | null;
       project_hash: string | null;
       kind: string | null;
+      freshness: string | null;
     }>;
     return rows.map((r) => ({
       id: r.id,
@@ -573,6 +633,8 @@ function ftsSearchSymbols(
       score: 0,
       content_type: "symbol" as const,
       source_path: r.source_path ?? undefined,
+      source: r.source_path ?? "symbol",
+      freshness: r.freshness ?? undefined,
       project_hash: r.project_hash ?? undefined,
       metadata: { kind: r.kind ?? undefined },
     }));
