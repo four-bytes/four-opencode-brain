@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.8.23 (2026-11-28)
+
+### Changed
+
+- Bumped `@four-bytes/opencode-plugin-lib` to v0.12.0 and replaced the ad-hoc status bar with the shared `StatusPanel` (home) and `StatusLine` (sidebar). Brain now reports its state through `reportStatus` — ingest progress travels as the `progress` field, failures as `warn`/`error`. The plugin-lib single-render guard prevents duplicate panels across plugins (#255).
+
+### Fixed
+
+- The TUI status row no longer starts in a permanent `connecting…` state after a restart: statuses are retained on the bus and the server replays its last snapshot when a session attaches.
+
 ## v1.8.21 (2026-11-28)
 
 ### Fixed

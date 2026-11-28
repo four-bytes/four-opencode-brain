@@ -58,7 +58,7 @@ function calculateIngestTimeout(fileCount: number): number {
 }
 
 /** Unified status updates — see src/status.ts */
-import { updateStatus, initStatus, initVersion, setSessionId, stopStatusServer, toast, withSessionId } from "./status";
+import { updateStatus, initStatus, initVersion, setSessionId, clearBrainStatus, toast, withSessionId } from "./status";
 
 
 
@@ -814,7 +814,7 @@ const _serverPlugin = async (input: PluginInput): Promise<Hooks> => {
       brain_kb_stats,
     },
     dispose: async () => {
-      stopStatusServer();
+      clearBrainStatus();
     },
   };
 };

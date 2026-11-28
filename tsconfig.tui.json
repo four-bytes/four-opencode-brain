@@ -1,10 +1,23 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
-    "noEmitOnError": false
+    "noEmitOnError": false,
+    // plugin-lib v0.12.0 exports ./tui-components as raw TS (`src/...`), which
+    // makes tsc typecheck the library sources. Resolve the same subpath to the
+    // shipped declarations for type checking only; runtime still imports the
+    // package export (Bun compiles the TS/TSX source).
+    "paths": {
+      "@four-bytes/opencode-plugin-lib/tui-components": [
+        "./node_modules/@four-bytes/opencode-plugin-lib/dist/tui-components/index.d.ts"
+      ]
+    }
   },
   "include": [
     "src/tui.tsx",
     "src/shared.ts"
+  ],
+  "exclude": [
+    "node_modules",
+    "dist"
   ]
 }
