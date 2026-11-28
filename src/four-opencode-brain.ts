@@ -8,7 +8,7 @@ import { resolveFiles } from "./ingest/loader";
 import { embedChunks } from "./ingest/embed";
 import { loadVec0, getVec0Error, isVec0Loaded } from "./embed/extensionLoader";
 import { withTimeout, TimeoutError } from "./utils/timeout";
-import { brainSearch } from "./search/unified";
+import { brainSearch, formatSearchResults, type SearchDetail } from "./search/unified";
 import { kbGet, kbAdd, kbRecord, kbReview, kbSearch, deriveEntryKey } from "./knowledge/store";
 import type { KbAddInput, KbRecordInput, KbReviewInput } from "./knowledge/store";
 import {
@@ -303,13 +303,15 @@ const _serverPlugin = async (input: PluginInput): Promise<Hooks> => {
   });
 
   const brain_search = tool({
-    description: "Unified FTS5 search across docs+memories+knowledge. Use before grep/glob.",
+    description:
+      "Semantic/recall search across indexed docs, memories, knowledge, symbols (FTS5+vector). Use for concepts/intent questions; for exact strings, paths or symbol names use grep/glob/LSP first. Compact results show source+freshness; pass detail:'full' for metadata/score.",
     args: {
       query: s.string().describe("Search query"),
       filters: s.string().optional().describe("language:ts path:src/ kind:function entity_type:problem"),
       limit: s.number().optional().describe("Max results (default 20)"),
       contentType: s.string().optional().describe("document|memory|knowledge|chunk|symbol|all"),
       project: s.string().optional().describe("Project name or hash to scope search"),
+      detail: s.string().optional().describe("compact (default) or full — full adds metadata/score"),
     },
     execute: async (args, toolCtx) => {
       return withSessionId(toolCtx.sessionID, async () => {
@@ -333,7 +335,16 @@ const _serverPlugin = async (input: PluginInput): Promise<Hooks> => {
           `brainSearch(${args.query})`,
         );
         updateStatus("ready");
-        return JSON.stringify({ results, count: results.length });
+        const detail: SearchDetail = args.detail === "full" ? "full" : "compact";
+        const formatted = formatSearchResults(results, detail);
+        return JSON.stringify({
+          results: formatted,
+          count: results.length,
+          detail,
+          ...(detail === "compact"
+            ? { hint: "Pass detail:'full' for metadata/score; brain_memory get / brain_kb_get for full content." }
+            : {}),
+        });
       } catch (err) {
         if (err instanceof TimeoutError) {
           log("warn", "search-timeout", `Search timed out after 30s`, { query: args.query });

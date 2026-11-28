@@ -63,7 +63,7 @@ After installation, the brain auto-ingests your project on startup (git repos on
 
 | Tool | Description |
 |------|-------------|
-| `brain_search` | Unified FTS5+vec0 hybrid search across docs, memories, knowledge |
+| `brain_search` | Unified FTS5+vec0 hybrid search (semantic/recall); exact strings/paths/symbols use grep/glob/LSP. Compact results with source+freshness, detail on demand. |
 | `brain_ingest` | Index files/directories with content-hash dedup |
 | `brain_reindex` | Rebuild vec0 vector index from chunks |
 | `brain_memory` | CRUD for memories — add, search, list, forget, diary, get |

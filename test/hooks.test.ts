@@ -57,6 +57,21 @@ describe("brainSystemPrompt", () => {
     expect(prompt).toContain("brain_memory");
     expect(prompt).toContain("brain_kb");
   });
+
+  test("is task-dependent: semantic first, tools for exact lookups", () => {
+    const prompt = brainSystemPrompt();
+    expect(prompt).toMatch(/semantic/i);
+    expect(prompt).toMatch(/grep\/glob\/lsp/i);
+    expect(prompt).toMatch(/exact/i);
+  });
+
+  test("no longer tells the model to use it before grep", () => {
+    expect(brainSystemPrompt()).not.toMatch(/use before grep/i);
+  });
+
+  test("documents the full-detail escape hatch", () => {
+    expect(brainSystemPrompt()).toMatch(/detail.{0,3}full/i);
+  });
 });
 
 // ---------------------------------------------------------------------------
