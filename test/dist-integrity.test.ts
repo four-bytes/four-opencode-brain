@@ -84,6 +84,17 @@ describe("tui ProgressBar render guard (#133)", () => {
 
   test("both StatusProgress mounts sit behind the showProgress() guard", () => {
     expect(count(src, "<StatusProgress")).toBe(2);
-    expect(count(src, "<Show when={showProgress()}>")).toBeGreaterThanOrEqual(2);
+    for (const [name, branch] of [
+      ["sidebar", sidebarBranch],
+      ["home", homeBranch],
+    ] as const) {
+      const mount = branch.indexOf("<StatusProgress");
+      expect(mount).toBeGreaterThan(-1);
+      const guard = branch.lastIndexOf("<Show when={showProgress()}>", mount);
+      expect(guard).toBeGreaterThan(-1);
+      const guardEnd = branch.indexOf("</Show>", guard);
+      // The mount must fall inside the guard block of its own variant branch.
+      expect(guardEnd, `${name} mount not wrapped by showProgress()`).toBeGreaterThan(mount);
+    }
   });
 });
