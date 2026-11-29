@@ -1,14 +1,5 @@
 # Changelog
 
-## v1.10.0 (2026-11-29)
-
-### Changed
-
-- Bumped `@four-bytes/opencode-plugin-lib` to v0.12.2 and switched back to the shared `StatusPanel` (home) / `StatusLine` (sidebar). Both are mounted through `useSlotStatusBridge(api.renderer)` inside renderer-mounted components, so the retained status signal lives in the host's root and every update requests the next frame (#260, plugin-lib #76).
-- `reportStatus` now carries the build-time version on every report, so the panel shows `brain <version>` itself; the `ready`/`success` summaries fall back to the single word `ready`.
-- Dropped the `tsconfig.tui.json` `paths` override — plugin-lib v0.12.1+ ships compiled `dist/tui-components` plus `.d.ts`.
-- Removed brain's own status row; the shared components replace it.
-
 ## v1.9.0 (2026-11-29)
 
 ### Changed

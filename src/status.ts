@@ -63,22 +63,22 @@ function statusKey(input: ReportStatusInput): string {
     input.detail,
     input.progress?.current,
     input.progress?.total,
-    input.version,
   ]);
 }
 
-function defaultSummary(state: StatusState): string {
+function defaultSummary(state: StatusState, version: string): string {
+  const ready = version ? `v${version} ready` : "ready";
   switch (state) {
     case "busy":
       return "working…";
     case "success":
-      return "ready";
+      return ready;
     case "warning":
       return "warning";
     case "error":
       return "error occurred";
     default:
-      return "ready";
+      return ready;
   }
 }
 
@@ -101,13 +101,12 @@ export function toReportStatus(
 ): ReportStatusInput {
   const mapped: PluginStatusState =
     state === "success" || state === "ready" ? "ok" : state === "warning" ? "warn" : state;
-  const summary = opts?.text?.trim() || defaultSummary(state);
+  const summary = opts?.text?.trim() || defaultSummary(state, version);
   const input: ReportStatusInput = { plugin: PLUGIN_ID, state: mapped, summary };
   if (state === "busy") {
     const progress = normalizeProgress(opts);
     if (progress) input.progress = progress;
   }
-  if (version) input.version = version;
   return input;
 }
 
@@ -134,7 +133,7 @@ function publishStatus(input: ReportStatusInput): void {
 /** Initialize the reported version and publish an immediate, non-transient state. */
 export function initVersion(v: string): void {
   _version = v;
-  publishStatus(toReportStatus("ready"));
+  publishStatus(toReportStatus("ready", { text: `v${v} ready` }));
 }
 
 export function setSessionId(id: string): void {

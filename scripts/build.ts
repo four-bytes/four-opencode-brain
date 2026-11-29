@@ -41,7 +41,7 @@ const sharedFile = "dist/shared.js";
 const sharedSource = await Bun.file(sharedFile).text();
 if (!sharedSource.includes("__BRAIN_BUILD_VERSION__")) {
   throw new Error(
-    "dist/shared.js is missing __BRAIN_BUILD_VERSION__ — did src/shared.ts change?",
+    "dist/shared.js is missing __BRAIN_BUILD_VERSION__ — did src/tui.tsx stop importing ./shared?",
   );
 }
 await Bun.write(sharedFile, `const __BRAIN_BUILD_VERSION__ = ${versionLiteral};\n${sharedSource}`);
