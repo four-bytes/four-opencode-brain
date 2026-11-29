@@ -189,6 +189,23 @@ export function updateStatus(state: StatusState, opts?: StatusOpts): void {
   });
 }
 
+/** Plugin-lib state names mapped onto brain's legacy state vocabulary. */
+const LEGACY_STATE: Record<PluginStatusState, StatusState> = {
+  ok: "success",
+  warn: "warning",
+  busy: "busy",
+  error: "error",
+};
+
+/**
+ * Report a status in the shared plugin-lib vocabulary. Callers that own the
+ * shared state names (e.g. the deferred auto-ingest scheduler) report through
+ * this instead of mapping onto the legacy `StatusState` themselves.
+ */
+export function reportStatus(state: PluginStatusState, opts?: StatusOpts): void {
+  updateStatus(LEGACY_STATE[state], opts);
+}
+
 /** Convenience wrapper for direct toast calls without status updates */
 export function toast(msg: string, variant: "info" | "success" | "warning" | "error" = "info", _title?: string): void {
   _client?.tui?.showToast({ body: { title: "Brain 🧠", message: msg, variant, duration: variant === "error" ? 7000 : 5000 } });
