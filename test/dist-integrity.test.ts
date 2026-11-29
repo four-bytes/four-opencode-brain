@@ -15,6 +15,10 @@ const DIST_PATH = join(import.meta.dir, "..", "dist", "four-opencode-brain.js");
 const TUI_DIST_PATH = join(import.meta.dir, "..", "dist", "four-opencode-brain-tui.jsx");
 const PROGRESS_DIST_PATH = join(import.meta.dir, "..", "dist", "progress.jsx");
 const SPINNER_DIST_PATH = join(import.meta.dir, "..", "dist", "spinner.jsx");
+const SHARED_DIST_PATH = join(import.meta.dir, "..", "dist", "shared.js");
+const pkgVersion = (
+  JSON.parse(readFileSync(join(import.meta.dir, "..", "package.json"), "utf-8")) as { version: string }
+).version;
 
 describe("dist-integrity", () => {
   const dist = readFileSync(DIST_PATH, "utf-8");
@@ -28,12 +32,16 @@ describe("dist-integrity", () => {
     expect(dist).not.toContain("Failed to start status server");
   });
 
-  test("version is read dynamically from package.json (not inlined)", () => {
-    // The dist must contain readFileSync + package.json to prove version is read at runtime
-    const hasReadFileSync = /readFileSync/.test(dist);
-    const hasPackageJson = /package\.json/.test(dist);
-    expect(hasReadFileSync).toBe(true);
-    expect(hasPackageJson).toBe(true);
+  test("version is a build-time constant, not a package.json read", () => {
+    // Bun's `define` inlined the package.json version into the server bundle.
+    expect(dist).toContain(JSON.stringify(pkgVersion));
+    expect(dist).not.toContain("package.json");
+  });
+
+  test("TUI build injects the package.json version into the shared module", () => {
+    const shared = readFileSync(SHARED_DIST_PATH, "utf-8");
+    expect(shared.startsWith(`const __BRAIN_BUILD_VERSION__ = ${JSON.stringify(pkgVersion)};`)).toBe(true);
+    expect(shared).not.toContain("package.json");
   });
 
   test("TUI bundle subscribes through the shared bus and uses the shared components", () => {

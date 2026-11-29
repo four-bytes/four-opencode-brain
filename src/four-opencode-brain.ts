@@ -29,13 +29,11 @@ import { RepoProfileLayer } from "./layers/repo-profile.js";
 import { TaskSliceLayer } from "./layers/task-slice.js";
 import { sanitizeLayerContent } from "./sanitize.js";
 
-import { readFileSync, writeFileSync, mkdirSync, existsSync, statSync } from "fs";
+import { writeFileSync, mkdirSync, existsSync, statSync } from "fs";
 import { basename, join, resolve, isAbsolute } from "path";
 import { homedir } from "os";
+import { VERSION } from "./shared";
 
-const VERSION: string = JSON.parse(
-  readFileSync(join(import.meta.dir, "..", "package.json"), "utf-8")
-).version;
 const s = tool.schema;
 
 type MemoryInputType = "decision" | "pattern" | "fact" | "preference" | "error";

@@ -6,11 +6,11 @@ import type { RGBA } from "@opentui/core";
 import { useServiceBus } from "@four-bytes/opencode-plugin-lib/tui";
 import { ProgressBar, Spinner } from "@four-bytes/opencode-plugin-lib/tui-components";
 import type { PluginStatus } from "@four-bytes/opencode-plugin-lib/tui";
+import { VERSION } from "./shared";
 
 /** Pure mapping from the shared plugin status payload to the row's view state. */
 export interface StatusView {
   statusText: string;
-  version?: string;
   current: number;
   total: number;
   tone: "success" | "warning" | "error";
@@ -18,15 +18,12 @@ export interface StatusView {
   hasError: boolean;
 }
 
-const VERSION_RE = /^v?(\d+\.\d+\.\d+)/;
-
 /** True for the plugin-lib clear payload (`{ plugin, cleared: true, ts }`). */
 export function isStatusCleared(raw: unknown): boolean {
   return !!raw && typeof raw === "object" && (raw as { cleared?: unknown }).cleared === true;
 }
 
 export function statusView(data: PluginStatus): StatusView {
-  const version = data.summary.match(VERSION_RE)?.[1];
   const progress = data.progress;
   const current =
     typeof progress?.current === "number" && Number.isFinite(progress.current) ? progress.current : 0;
@@ -35,20 +32,19 @@ export function statusView(data: PluginStatus): StatusView {
       ? progress.total
       : 0;
   if (data.state === "error") {
-    return { statusText: data.summary || "error occurred", current: 0, total: 0, tone: "error", busy: false, hasError: true, version };
+    return { statusText: data.summary || "error occurred", current: 0, total: 0, tone: "error", busy: false, hasError: true };
   }
   if (data.state === "busy") {
-    return { statusText: data.summary || "working…", current, total, tone: "warning", busy: true, hasError: false, version };
+    return { statusText: data.summary || "working…", current, total, tone: "warning", busy: true, hasError: false };
   }
   if (data.state === "warn") {
-    return { statusText: data.summary || "warning", current: 0, total: 0, tone: "warning", busy: false, hasError: false, version };
+    return { statusText: data.summary || "warning", current: 0, total: 0, tone: "warning", busy: false, hasError: false };
   }
-  return { statusText: data.summary || "ready", current: 0, total: 0, tone: "success", busy: false, hasError: false, version };
+  return { statusText: data.summary || "ready", current: 0, total: 0, tone: "success", busy: false, hasError: false };
 }
 
 function BrainStatusBar(props: { variant: "sidebar" | "home"; api: TuiPluginApi }) {
   const [statusText, setStatusText] = createSignal("connecting…");
-  const [version, setVersion] = createSignal("");
   const [current, setCurrent] = createSignal(0);
   const [total, setTotal] = createSignal(0);
   const [fg, setFg] = createSignal<string | RGBA>("");
@@ -59,14 +55,14 @@ function BrainStatusBar(props: { variant: "sidebar" | "home"; api: TuiPluginApi 
   const theme = () => props.api.theme.current;
   // Push-only bus: "connecting" means no status has arrived yet. The old HTTP
   // poll fallback is gone, so wall-clock staleness would wrongly mask a final
-  // ok/warn/error summary.
+  // ok/warn/error summary. The version is a build-time constant, so the row
+  // shows it before the first publish and when no publish ever arrives.
   const connecting = () => !hasStatus();
   const showProgress = () => busy() && current() > 0 && total() > 0;
 
   const handleStatus = (data: unknown) => {
     if (isStatusCleared(data)) {
       setHasStatus(false);
-      setVersion("");
       setStatusText("connecting…");
       setCurrent(0);
       setTotal(0);
@@ -78,7 +74,6 @@ function BrainStatusBar(props: { variant: "sidebar" | "home"; api: TuiPluginApi 
     try {
       const view = statusView(data as PluginStatus);
       setHasStatus(true);
-      if (view.version) setVersion(view.version);
       setHasError(view.hasError);
       setBusy(view.busy);
       setStatusText(view.statusText);
@@ -123,7 +118,7 @@ function BrainStatusBar(props: { variant: "sidebar" | "home"; api: TuiPluginApi 
         <box width="100%" flexDirection="column">
           <box flexDirection="row">
             <text fg={theme().text}><b>Brain</b></text>
-            <text fg={theme().textMuted}> 🧠 {version()}</text>
+            <text fg={theme().textMuted}> 🧠 {VERSION}</text>
           </box>
           <box width="100%" flexDirection="row" justifyContent="space-between">
             <box flexDirection="row" flexShrink={1}>
@@ -143,7 +138,7 @@ function BrainStatusBar(props: { variant: "sidebar" | "home"; api: TuiPluginApi 
       </Show>
       <Show when={props.variant === "home"}>
         <box width="100%" flexDirection="row" justifyContent="center">
-          <text fg={theme().textMuted}>🧠 {version()} </text>
+          <text fg={theme().textMuted}>🧠 {VERSION} </text>
           {busy() ? <Spinner fg={fg()} /> : <text fg={indicatorColor()}>•</text>}
           <text fg={textColor()}> {connecting() ? "connecting…" : statusText()}</text>
           <Show when={showProgress()}>

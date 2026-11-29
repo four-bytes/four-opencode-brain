@@ -1,9 +1,13 @@
 import { rmSync, renameSync } from "node:fs";
 
+const { version } = (await Bun.file("package.json").json()) as { version: string };
+const versionLiteral = JSON.stringify(version);
+
 // 1. Clear dist
 rmSync("dist", { recursive: true, force: true });
 
-// 2. Server build: Bun bundler on clean dist (FIRST — no stale artifacts)
+// 2. Server build: Bun bundler on clean dist (FIRST — no stale artifacts).
+// `define` inlines the package.json version so the server never reads it at runtime.
 const externals: string[] = [];
 if (process.env.BRAIN_EMBED_ENABLE === "true" || process.env.BRAIN_EMBED_ENABLE === "1") {
   externals.push("@node-llama-cpp/*");
@@ -13,6 +17,7 @@ const server = await Bun.build({
   outdir: "dist",
   target: "bun",
   external: externals,
+  define: { __BRAIN_BUILD_VERSION__: versionLiteral },
   minify: process.env.NODE_ENV === "production",
 });
 
@@ -28,6 +33,18 @@ await Bun.$`bash scripts/build-vec.sh`;
 await Bun.$`bunx tsc --project tsconfig.tui.json`;
 renameSync("dist/tui.jsx", "dist/four-opencode-brain-tui.jsx");
 renameSync("dist/tui.d.ts", "dist/four-opencode-brain-tui.d.ts");
+
+// 5. Inject the same version constant into the TUI bundle. tsc cannot substitute
+// constants, so the prelude defines the identifier Bun's `define` replaced in the
+// server bundle. The emitted src/shared.ts module reads it at load time.
+const sharedFile = "dist/shared.js";
+const sharedSource = await Bun.file(sharedFile).text();
+if (!sharedSource.includes("__BRAIN_BUILD_VERSION__")) {
+  throw new Error(
+    "dist/shared.js is missing __BRAIN_BUILD_VERSION__ — did src/tui.tsx stop importing ./shared?",
+  );
+}
+await Bun.write(sharedFile, `const __BRAIN_BUILD_VERSION__ = ${versionLiteral};\n${sharedSource}`);
 
 // Report outputs
 for (const out of server.outputs) {

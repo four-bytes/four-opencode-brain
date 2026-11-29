@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.8.24 (2026-11-29)
+
+### Fixed
+
+- The TUI status row shows `🧠 <version>` from its first frame, independent of any status publish. The `package.json` version is injected as a build-time constant (`__BRAIN_BUILD_VERSION__`) into both bundles — through Bun's `define` on the server and a prelude in `dist/shared.js` for the TUI. Server and row read the same `VERSION` from `src/shared.ts`, so neither reads `package.json` at runtime and a missed or retained init publish can no longer leave the version blank (#255).
+
 ## v1.8.23 (2026-11-28)
 
 ### Changed

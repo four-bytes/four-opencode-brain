@@ -7,6 +7,9 @@
 
 import { afterAll, beforeEach, describe, expect, mock, test } from "bun:test";
 import type { PluginStatus } from "@four-bytes/opencode-plugin-lib/tui";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { VERSION } from "../src/shared";
 
 interface BusCall {
   service: string;
@@ -91,21 +94,15 @@ afterAll(() => {
 });
 
 describe("statusView maps the shared plugin status (#255)", () => {
-  test("ok: ready text, success tone, version extracted", () => {
+  test("ok: ready text, success tone", () => {
     expect(tuiModule.statusView(status("ok", "v1.8.23 ready"))).toEqual({
       statusText: "v1.8.23 ready",
-      version: "1.8.23",
       current: 0,
       total: 0,
       tone: "success",
       busy: false,
       hasError: false,
     });
-  });
-
-  test("version is absent when the summary carries none", () => {
-    expect(tuiModule.statusView(status("busy", "ingesting…")).version).toBeUndefined();
-    expect(tuiModule.statusView(status("ok", "1.8.23 ready")).version).toBe("1.8.23");
   });
 
   test("warn: warning tone, not busy, not an error", () => {
@@ -218,5 +215,49 @@ describe("brain TUI row subscription is bounded (#255)", () => {
     expect(home.props.variant).toBe("home");
 
     expect(busCalls).toHaveLength(0);
+  });
+});
+
+// Issue #255 follow-up — the version is a build-time constant, not a bus value.
+const DIST_TUI = join(import.meta.dir, "..", "dist", "four-opencode-brain-tui.jsx");
+
+/** Flatten the stubbed JSX descriptor tree into its literal text children. */
+function flatten(node: unknown, out: string[] = []): string[] {
+  if (typeof node === "string") out.push(node);
+  else if (typeof node === "number") out.push(String(node));
+  else if (Array.isArray(node)) for (const child of node) flatten(child, out);
+  else if (node && typeof node === "object" && "props" in node) {
+    flatten((node as { props?: { children?: unknown } }).props?.children, out);
+  }
+  return out;
+}
+
+describe("row shows the build-time version from the first frame (#255 follow-up)", () => {
+  test("source row renders VERSION before any status arrives (home + sidebar)", () => {
+    const { api } = makeApi();
+    busCalls = [];
+    const home = flatten(tuiModule.BrainStatusBar({ variant: "home", api })).join("");
+    const sidebar = flatten(tuiModule.BrainStatusBar({ variant: "sidebar", api })).join("");
+
+    // Mounting subscribes, but no publish ever reaches the row in this test.
+    expect(busCalls).toHaveLength(2);
+    expect(VERSION.length).toBeGreaterThan(0);
+    expect(home).toContain("🧠 " + VERSION);
+    expect(sidebar).toContain("🧠 " + VERSION);
+  });
+
+  test("shipped TUI bundle shows the package.json version on the first frame", async () => {
+    expect(existsSync(DIST_TUI)).toBe(true);
+    const built = (await import(DIST_TUI)) as typeof tuiModule;
+    const pkg = JSON.parse(readFileSync(join(import.meta.dir, "..", "package.json"), "utf-8")) as {
+      version: string;
+    };
+    const { api } = makeApi();
+    busCalls = [];
+
+    const text = flatten(built.BrainStatusBar({ variant: "home", api })).join("");
+
+    expect(busCalls).toHaveLength(1);
+    expect(text).toContain("🧠 " + pkg.version);
   });
 });
