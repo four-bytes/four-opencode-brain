@@ -1,5 +1,35 @@
 # Changelog
 
+## v1.8.24 (2026-11-29)
+
+### Fixed
+
+- The TUI status row shows `🧠 <version>` from its first frame, independent of any status publish. The `package.json` version is injected as a build-time constant (`__BRAIN_BUILD_VERSION__`) into both bundles — through Bun's `define` on the server and a prelude in `dist/shared.js` for the TUI. Server and row read the same `VERSION` from `src/shared.ts`, so neither reads `package.json` at runtime and a missed or retained init publish can no longer leave the version blank (#255).
+- Publishes that arrive after dispose are dropped, so a fire-and-forget auto-ingest cannot recreate the row, and `dispose` awaits the clear.
+
+## v1.8.23 (2026-11-28)
+
+### Changed
+
+- Bumped `@four-bytes/opencode-plugin-lib` to v0.12.0. Brain reports its state through `reportStatus` — ingest progress travels as the `progress` field, failures as `warn`/`error`. The TUI is restored to the pre-PR live status row: renderer-owned Solid signals read inside JSX, a single `ProgressBar`/`Spinner` render site and the `connecting…` placeholder, fed from the shared channel `status/plugin/brain`. No plugin-lib `StatusPanel`/`StatusLine` is mounted (#255).
+
+### Fixed
+
+- The TUI status row no longer starts in a permanent `connecting…` state after a restart: the row is fed from the shared channel `status/plugin/brain` and repaints through the host renderer on every update.
+- Status replay is deduped: a replayed snapshot with an unchanged payload no longer re-publishes, so an unchanged status cannot trigger a render. A successful clear resets the dedupe so the next identical status publishes again.
+- The TUI does not mount the plugin-lib `StatusPanel`/`StatusLine`: on opencode 1.19.6 their `onMount` guard claim re-triggered the slot render and mounted the panel more than 10,000 times in under a second, freezing the TUI (reproduced with instrumentation). Brain keeps the shared `useServiceBus` subscription but holds the row state in its own Solid signals.
+- Rendering is read-only: the TUI never publishes a status. The report path stays in `src/status.ts` and is deduped against the last snapshot.
+
+### Removed
+
+- Brain's own HTTP status server and its `status-port-<hash>.json` discovery file are gone. Status now travels only over the shared plugin-lib channel `status/plugin/brain`; anyone who polled the old endpoint or read the port file must switch (#255).
+
+## v1.8.22 (2026-11-28)
+
+### Changed
+
+- `brain_search` returns task-dependent retrieval guidance and compact results (#233, #256).
+
 ## v1.8.21 (2026-11-28)
 
 ### Fixed

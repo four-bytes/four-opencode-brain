@@ -29,13 +29,11 @@ import { RepoProfileLayer } from "./layers/repo-profile.js";
 import { TaskSliceLayer } from "./layers/task-slice.js";
 import { sanitizeLayerContent } from "./sanitize.js";
 
-import { readFileSync, writeFileSync, mkdirSync, existsSync, statSync } from "fs";
+import { writeFileSync, mkdirSync, existsSync, statSync } from "fs";
 import { basename, join, resolve, isAbsolute } from "path";
 import { homedir } from "os";
+import { VERSION } from "./shared";
 
-const VERSION: string = JSON.parse(
-  readFileSync(join(import.meta.dir, "..", "package.json"), "utf-8")
-).version;
 const s = tool.schema;
 
 type MemoryInputType = "decision" | "pattern" | "fact" | "preference" | "error";
@@ -58,7 +56,7 @@ function calculateIngestTimeout(fileCount: number): number {
 }
 
 /** Unified status updates — see src/status.ts */
-import { updateStatus, initStatus, initVersion, setSessionId, stopStatusServer, toast, withSessionId } from "./status";
+import { updateStatus, initStatus, initVersion, setSessionId, clearBrainStatus, toast } from "./status";
 
 
 
@@ -235,7 +233,6 @@ const _serverPlugin = async (input: PluginInput): Promise<Hooks> => {
       reIndex: s.boolean().optional().describe("Force re-index even if unchanged (default: false)"),
     },
     execute: async (args, toolCtx) => {
-      return withSessionId(toolCtx.sessionID, async () => {
       const db = initBrainDatabase();
       const resolvedPath = resolve(toolCtx.directory, args.path);
       let timeoutMs = calculateIngestTimeout(0);
@@ -298,7 +295,6 @@ const _serverPlugin = async (input: PluginInput): Promise<Hooks> => {
       } finally {
         db.close();
       }
-      }); // withSessionId
     },
   });
 
@@ -314,7 +310,6 @@ const _serverPlugin = async (input: PluginInput): Promise<Hooks> => {
       detail: s.string().optional().describe("compact (default) or full — full adds metadata/score"),
     },
     execute: async (args, toolCtx) => {
-      return withSessionId(toolCtx.sessionID, async () => {
       updateStatus("busy", { text: "searching…" });
       const db = initBrainDatabase();
       try {
@@ -362,7 +357,6 @@ const _serverPlugin = async (input: PluginInput): Promise<Hooks> => {
       } finally {
         db.close();
       }
-      }); // withSessionId
     },
   });
 
@@ -370,7 +364,6 @@ const _serverPlugin = async (input: PluginInput): Promise<Hooks> => {
     description: "Rebuild vec0 vector index from chunks.",
     args: {},
     execute: async (_args, toolCtx) => {
-      return withSessionId(toolCtx.sessionID, async () => {
       updateStatus("busy", { text: "Rebuilding vector index…" });
       const db = initBrainDatabase();
       try {
@@ -409,7 +402,6 @@ const _serverPlugin = async (input: PluginInput): Promise<Hooks> => {
       } finally {
         db.close();
       }
-      }); // withSessionId
     },
   });
 
@@ -434,7 +426,6 @@ const _serverPlugin = async (input: PluginInput): Promise<Hooks> => {
       diaryDate: s.string().optional().describe("Diary date YYYY-MM-DD (defaults today)"),
     },
     execute: async (args, toolCtx) => {
-      return withSessionId(toolCtx.sessionID, async () => {
       const db = initBrainDatabase();
       try {
         switch (args.mode) {
@@ -508,7 +499,6 @@ const _serverPlugin = async (input: PluginInput): Promise<Hooks> => {
       } finally {
         db.close();
       }
-      }); // withSessionId
     },
   });
 
@@ -548,7 +538,6 @@ const _serverPlugin = async (input: PluginInput): Promise<Hooks> => {
       review_state: s.string().optional(),
     },
     execute: async (args, toolCtx) => {
-      return withSessionId(toolCtx.sessionID, async () => {
       const db = initBrainDatabase();
       try {
                 updateStatus("busy", { text: "Saving knowledge entry…" });
@@ -574,7 +563,6 @@ const _serverPlugin = async (input: PluginInput): Promise<Hooks> => {
       } finally {
         db.close();
       }
-      }); // withSessionId
     },
   });
 
@@ -591,7 +579,6 @@ const _serverPlugin = async (input: PluginInput): Promise<Hooks> => {
       observed_symptoms: s.string().optional(),
     },
     execute: async (args, toolCtx) => {
-      return withSessionId(toolCtx.sessionID, async () => {
       const db = initBrainDatabase();
       try {
                 updateStatus("busy", { text: "Recording occurrence…" });
@@ -615,7 +602,6 @@ const _serverPlugin = async (input: PluginInput): Promise<Hooks> => {
       } finally {
         db.close();
       }
-      }); // withSessionId
     },
   });
 
@@ -628,7 +614,6 @@ const _serverPlugin = async (input: PluginInput): Promise<Hooks> => {
       confidence: s.number().optional(),
     },
     execute: async (args, toolCtx) => {
-      return withSessionId(toolCtx.sessionID, async () => {
       const db = initBrainDatabase();
       try {
                 updateStatus("busy", { text: "Updating review…" });
@@ -648,7 +633,6 @@ const _serverPlugin = async (input: PluginInput): Promise<Hooks> => {
       } finally {
         db.close();
       }
-      }); // withSessionId
     },
   });
 
@@ -664,7 +648,6 @@ const _serverPlugin = async (input: PluginInput): Promise<Hooks> => {
       offset: s.number().optional().describe("Result offset"),
     },
     execute: async (args, toolCtx) => {
-      return withSessionId(toolCtx.sessionID, async () => {
       const db = initBrainDatabase();
       try {
         const results = kbSearch(db, {
@@ -685,7 +668,6 @@ const _serverPlugin = async (input: PluginInput): Promise<Hooks> => {
       } finally {
         db.close();
       }
-      }); // withSessionId
     },
   });
 
@@ -814,7 +796,7 @@ const _serverPlugin = async (input: PluginInput): Promise<Hooks> => {
       brain_kb_stats,
     },
     dispose: async () => {
-      stopStatusServer();
+      await clearBrainStatus();
     },
   };
 };

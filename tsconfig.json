@@ -20,8 +20,11 @@
   "include": [
     "src/**/*"
   ],
+  // src/tui.tsx is typechecked separately by tsconfig.tui.json, where the
+  // plugin-lib tui-components subpath resolves to its shipped declarations.
   "exclude": [
     "node_modules",
-    "dist"
+    "dist",
+    "src/tui.tsx"
   ]
 }
