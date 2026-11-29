@@ -1,14 +1,16 @@
-import { describe, test, expect } from "bun:test";
+import { describe, test, expect, afterAll } from "bun:test";
 import { readFileSync, existsSync } from "fs";
 import { join } from "path";
 import {
   toReportStatus,
   initVersion,
+  initStatus,
   setSessionId,
   updateStatus,
   clearBrainStatus,
   _setStatusReporterForTests,
 } from "../src/status";
+import { createStatusReporter } from "@four-bytes/opencode-plugin-lib";
 import type { ReportStatusInput, StatusReporter } from "@four-bytes/opencode-plugin-lib";
 
 const DIST_PATH = join(import.meta.dir, "..", "dist", "four-opencode-brain.js");
@@ -22,6 +24,27 @@ const pkgVersion = (
 
 describe("dist-integrity", () => {
   const dist = readFileSync(DIST_PATH, "utf-8");
+
+  afterAll(() => {
+    _setStatusReporterForTests(createStatusReporter());
+  });
+
+  test("plugin-lib tui-components declarations exist for the TUI typecheck", () => {
+    expect(
+      existsSync(
+        join(
+          import.meta.dir,
+          "..",
+          "node_modules",
+          "@four-bytes",
+          "opencode-plugin-lib",
+          "dist",
+          "tui-components",
+          "index.d.ts",
+        ),
+      ),
+    ).toBe(true);
+  });
 
   test("server publishes status on the shared plugin-lib channel", () => {
     expect(dist).toContain("status/plugin");
@@ -204,7 +227,7 @@ describe("session attach replays the retained status (#255 stuck-row fix)", () =
     expect(calls.length).toBe(3);
   });
 
-  test("clearBrainStatus resets the publish dedupe", async () => {
+  test("clearBrainStatus stops publishes until the next activation and resets the dedupe", async () => {
     const calls: ReportStatusInput[] = [];
     let clears = 0;
     const reporter: StatusReporter = {
@@ -216,16 +239,18 @@ describe("session attach replays the retained status (#255 stuck-row fix)", () =
       },
     };
     _setStatusReporterForTests(reporter);
-
     initVersion("9.9.9");
     expect(calls.length).toBe(1);
 
-    clearBrainStatus();
-    // clearStatus resolves asynchronously; let the reset run.
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await clearBrainStatus();
     expect(clears).toBe(1);
 
-    // The identical status publishes again after a successful clear.
+    // A late publish (a fire-and-forget ingest finishing after dispose) is dropped.
+    initVersion("9.9.9");
+    expect(calls.length).toBe(1);
+
+    // A new activation reopens publishing; the clear reset the dedupe key.
+    initStatus(undefined as never, "");
     initVersion("9.9.9");
     expect(calls.length).toBe(2);
   });

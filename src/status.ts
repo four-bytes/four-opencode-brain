@@ -1,4 +1,3 @@
-import { AsyncLocalStorage } from "node:async_hooks";
 import type { PluginInput } from "@opencode-ai/plugin";
 import { createStatusReporter } from "@four-bytes/opencode-plugin-lib";
 import type {
@@ -29,14 +28,6 @@ let _sessionId = "";
 let _client: PluginInput["client"] | null = null;
 let _reporter: StatusReporter = createStatusReporter();
 
-// ALS stores the session ID for the duration of each tool execute. Retained so
-// tool wrappers keep a stable context even though plugin status is plugin-scoped.
-const _sessionAls = new AsyncLocalStorage<string>();
-
-export function withSessionId<T>(id: string, fn: () => Promise<T>): Promise<T> {
-  return _sessionAls.run(id, fn);
-}
-
 /** The snapshot a fresh brain activation starts from. */
 function initialStatus(): ReportStatusInput {
   return {
@@ -52,10 +43,14 @@ let _current: ReportStatusInput = initialStatus();
 /** Stable key of the last published payload, so a replay never re-publishes. */
 let _lastPublishedKey: string | undefined;
 
+/** Set by clearBrainStatus; blocks late publishes from in-flight work. */
+let _closed = false;
+
 /** Test seam: swap the reporter so mapping/republish can be checked without a bus. */
 export function _setStatusReporterForTests(reporter: StatusReporter): void {
   _reporter = reporter;
   _lastPublishedKey = undefined;
+  _closed = false;
   _current = initialStatus();
 }
 
@@ -116,6 +111,9 @@ export function toReportStatus(
 }
 
 function publishStatus(input: ReportStatusInput): void {
+  // A disposed plugin must not republish: a fire-and-forget ingest can finish
+  // after dispose and would otherwise recreate the row.
+  if (_closed) return;
   _current = input;
   const key = statusKey(input);
   // A replay of an unchanged snapshot must not touch the bus: every publish
@@ -149,11 +147,14 @@ export function setSessionId(id: string): void {
 
 export function initStatus(client: PluginInput["client"], _directory: string): void {
   _client = client;
+  // A new activation reopens publishing after a previous dispose.
+  _closed = false;
 }
 
-/** Remove brain's row when the plugin unloads. */
-export function clearBrainStatus(): void {
-  void _reporter
+/** Remove brain's row when the plugin unloads and stop further publishes. */
+export function clearBrainStatus(): Promise<void> {
+  _closed = true;
+  return _reporter
     .clearStatus(PLUGIN_ID)
     .then(() => {
       // The next identical status must publish again after a successful clear.
