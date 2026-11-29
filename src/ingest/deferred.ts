@@ -74,7 +74,7 @@ export interface DeferredIngestOptions {
   delayMs: number;
   /** Performs the ingest. Rejections are reported as "error". */
   run: (ctx: IngestRunContext) => Promise<IngestRunResult>;
-  /** Status sink — wired to reportStatus/updateStatus by the plugin. */
+  /** Status sink — wired to the plugin's reportStatus(). */
   report: (status: DeferredIngestStatus) => void;
   /** Progress throttle in ms (default 500). */
   progressIntervalMs?: number;
