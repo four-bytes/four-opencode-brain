@@ -1,6 +1,12 @@
 # Changelog
 
 ## v1.8.21 (2026-11-28)
+## v1.9.0 (2026-11-29)
+
+### Changed
+
+- Auto-ingest no longer starts during plugin init. It is deferred until startup is complete (first `server.connected` / `session.created` / `session.idle` or `tui.*` event) plus `BRAIN_INGEST_DELAY_MS` (default 5000 ms), so server/TUI startup and the first API responses no longer compete with indexing. Status sequence is `scheduled` → `busy` (with progress) → `ok`/`warn`/`error`; a process-wide run guard prevents a second ingest after a reload. `BRAIN_AUTO_INGEST=false` still disables it (#258).
+
 
 ### Fixed
 

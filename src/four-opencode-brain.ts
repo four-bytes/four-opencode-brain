@@ -32,14 +32,28 @@ import { sanitizeLayerContent } from "./sanitize.js";
 import { readFileSync, writeFileSync, mkdirSync, existsSync, statSync } from "fs";
 import { basename, join, resolve, isAbsolute } from "path";
 import { homedir } from "os";
+import { getConfig } from "./config";
+import {
+  createDeferredIngest,
+  type DeferredIngest,
+  type DeferredIngestStatus,
+  type IngestRunContext,
+  type IngestRunResult,
+} from "./ingest/deferred";
 
 const VERSION: string = JSON.parse(
   readFileSync(join(import.meta.dir, "..", "package.json"), "utf-8")
 ).version;
 const s = tool.schema;
 
-type MemoryInputType = "decision" | "pattern" | "fact" | "preference" | "error";
+/**
+ * One deferred auto-ingest scheduler per project directory (#258). Kept at
+ * module level so a plugin reload reuses it instead of scheduling a second
+ * parallel ingest for the same project.
+ */
+const deferredIngests = new Map<string, DeferredIngest>();
 
+type MemoryInputType = "decision" | "pattern" | "fact" | "preference" | "error";
 
 /**
  * Calculate ingest timeout dynamically based on file count.
@@ -84,9 +98,6 @@ const _serverPlugin = async (input: PluginInput): Promise<Hooks> => {
     log("error", "schema", `Schema init failed: ${String(err)}`);
   }
 
-  // ---- Auto-ingest on startup (non-blocking, with toast notifications) ----
-  const autoIngest = process.env.BRAIN_AUTO_INGEST?.toLowerCase() !== "false";
-
   // Only auto-ingest inside git repos, never in home root
   const normDir = directory ? resolve(directory) : "";
   const homeRoot = resolve(homedir());
@@ -96,12 +107,34 @@ const _serverPlugin = async (input: PluginInput): Promise<Hooks> => {
   try { hasGit = statSync(join(normDir, ".git")).isDirectory(); } catch {}
   const shouldSkip = !hasGit || isSystemDir;
 
-  // Auto-ingest runs immediately at plugin init (not deferred to session.created).
-  // _autoIngestDone ensures it runs exactly once per plugin lifetime.
-  let _autoIngestDone = false;
-
-  const runAutoIngest = async () => {
-    log("info", "auto-ingest", "Auto-ingest starting", { directory });
+  // ---- Auto-ingest: deferred until startup is complete (#258) ----
+  const config = getConfig();
+  const autoIngest = config.autoIngest;
+  /**
+   * Maps deferred-ingest states onto the Brain status panel. When #257 lands,
+   * this switch becomes a 1:1 `reportStatus` call (scheduled/busy/ok/warn/error).
+   */
+  const reportAutoIngestStatus = (status: DeferredIngestStatus): void => {
+    switch (status.state) {
+      case "scheduled":
+        updateStatus("ready", { text: status.text });
+        break;
+      case "busy":
+        updateStatus("busy", { text: status.text, current: status.current, total: status.total });
+        break;
+      case "ok":
+        updateStatus("success", { text: status.text, toast: status.toast });
+        break;
+      case "warn":
+        updateStatus("warning", { text: status.text, toast: status.toast });
+        break;
+      case "error":
+        updateStatus("error", { text: status.text, toast: status.toast });
+        break;
+    }
+  };
+  const runAutoIngest = async ({ progress }: IngestRunContext): Promise<IngestRunResult> => {
+    log("info", "auto-ingest", "Auto-ingest starting (startup complete)", { directory });
     // Signal TUI we're scanning the directory tree
     updateStatus("busy", { text: "scanning files…", total: 0 });
 
@@ -113,27 +146,20 @@ const _serverPlugin = async (input: PluginInput): Promise<Hooks> => {
       updateStatus("busy", { text: `scanning files… ${fileCount}`, total: fileCount });
       const timeoutS = (calculateIngestTimeout(fileCount) / 1000).toFixed(0);
       toast(`Indexing ${fileCount} files… (timeout: ${timeoutS}s)`, "info", "Brain 🧠");
-      updateStatus("busy", { text: `ingesting…`, current: 0, total: fileCount });
+      progress(0, fileCount);
     } catch {
       toast(`Indexing ${project ? basename(project.worktree) : "project"}…`, "info", "Brain 🧠");
-      updateStatus("busy", { text: "ingesting…" });
     }
 
     const ingestDb = initBrainDatabase();
     const timeoutMs = calculateIngestTimeout(fileCount);
-    let lastUpdate = 0;
     try {
       const result = await withTimeout(
         ingestPath(ingestDb, directory!, {
           recursive: true,
           reIndex: false,
           project: directory!,
-          progressCallback: ({ current, total }) => {
-            const now = Date.now();
-            if (now - lastUpdate < 500 && current !== total) return;
-            lastUpdate = now;
-            updateStatus("busy", { text: `ingesting…`, current, total });
-          },
+          progressCallback: ({ current, total }) => progress(current, total),
         }),
         timeoutMs,
         `auto-ingest ${directory}`,
@@ -141,30 +167,22 @@ const _serverPlugin = async (input: PluginInput): Promise<Hooks> => {
       if (result.filesFound === 0) {
         const dirname = directory!.split("/").filter(Boolean).pop() ?? directory!;
         const msg = result.minifiedSkipped > 0
-          ? `🧠 Found 0 indexable files in ${dirname} (${result.minifiedSkipped} generated/minified skipped)`
-          : `🧠 Found 0 files in ${dirname} — check path`;
-        updateStatus("warning", { text: msg.replace("🧠 ", ""), toast: msg.replace("🧠 ", "") });
-        toast(msg.replace("🧠 ", ""), "warning", "Brain 🧠");
+          ? `Found 0 indexable files in ${dirname} (${result.minifiedSkipped} generated/minified skipped)`
+          : `Found 0 files in ${dirname} — check path`;
         log("warn", "auto-ingest", msg, { filesFound: result.filesFound, filesSkipped: result.filesSkipped, filesIndexed: result.filesIndexed, minifiedSkipped: result.minifiedSkipped, errors: result.errors.length, durationMs: result.durationMs, directory });
-      } else {
-        const generated = result.minifiedSkipped > 0 ? `, ${result.minifiedSkipped} generated skipped` : "";
-        const msg = `🧠 Indexed ${result.filesIndexed} new, ${result.filesSkipped} skipped${generated} in ${(result.durationMs / 1000).toFixed(1)}s`;
-        updateStatus("success", { text: msg.replace("🧠 ", ""), toast: msg.replace("🧠 ", "") });
-        toast(msg.replace("🧠 ", ""), "success", "Brain 🧠");
-        log("info", "auto-ingest", msg, { filesFound: result.filesFound, filesIndexed: result.filesIndexed, filesSkipped: result.filesSkipped, minifiedSkipped: result.minifiedSkipped, errors: result.errors.length, durationMs: result.durationMs, directory });
+        return { summary: msg, level: "warn" };
       }
+      const generated = result.minifiedSkipped > 0 ? `, ${result.minifiedSkipped} generated skipped` : "";
+      const msg = `Indexed ${result.filesIndexed} new, ${result.filesSkipped} skipped${generated} in ${(result.durationMs / 1000).toFixed(1)}s`;
+      log("info", "auto-ingest", msg, { filesFound: result.filesFound, filesIndexed: result.filesIndexed, filesSkipped: result.filesSkipped, minifiedSkipped: result.minifiedSkipped, errors: result.errors.length, durationMs: result.durationMs, directory });
+      return { summary: msg };
     } catch (err) {
       if (err instanceof TimeoutError) {
-        const msg = `🧠 Auto-ingest timed out after ${(timeoutMs / 1000).toFixed(0)}s — partial results`;
-        updateStatus("warning", { text: msg.replace("🧠 ", ""), toast: msg.replace("🧠 ", "") });
-        toast(msg.replace("🧠 ", ""), "warning", "Brain 🧠");
+        const msg = `Auto-ingest timed out after ${(timeoutMs / 1000).toFixed(0)}s — partial results`;
         log("warn", "auto-ingest", msg, { directory, timeoutMs });
-      } else {
-        const errMsg = `🧠 Auto-ingest failed: ${String(err)}`;
-        updateStatus("error", { text: errMsg.replace("🧠 ", ""), toast: errMsg.replace("🧠 ", "") });
-        toast(errMsg.replace("🧠 ", ""), "error", "Brain 🧠");
-        log("error", "auto-ingest", errMsg);
+        return { summary: msg, level: "warn" };
       }
+      throw err;
     } finally {
       ingestDb.close();
     }
@@ -175,13 +193,20 @@ const _serverPlugin = async (input: PluginInput): Promise<Hooks> => {
     updateStatus("warning", { text: "ingest excluded" });
   }
 
-  // Trigger auto-ingest immediately (fire-and-forget, not deferred to session.created).
-  // updateStatus("ready") is NOT called here — auto-ingest transitions to ready/success/error on its own.
-  if (autoIngest && !shouldSkip && !_autoIngestDone) {
-    _autoIngestDone = true;
-    runAutoIngest().catch((err) => {
-      log("error", "auto-ingest", `Auto-ingest failed: ${String(err)}`);
-      updateStatus("error", { text: "auto-ingest failed" });
+  // Deferred start: wait for the first startup-complete event plus the grace
+  // delay. Nothing is ingested before that, and the scheduler is one-shot.
+  let deferredIngest: DeferredIngest | null = null;
+  if (autoIngest && !shouldSkip) {
+    deferredIngest = deferredIngests.get(normDir) ?? createDeferredIngest({
+      delayMs: config.ingestDelayMs,
+      run: runAutoIngest,
+      report: reportAutoIngestStatus,
+      onLog: (message, extra) => log("info", "auto-ingest", message, extra),
+    });
+    deferredIngests.set(normDir, deferredIngest);
+    log("info", "auto-ingest", "Auto-ingest deferred until startup completes", {
+      delayMs: config.ingestDelayMs,
+      directory: normDir,
     });
   }
 
@@ -219,11 +244,8 @@ const _serverPlugin = async (input: PluginInput): Promise<Hooks> => {
     firstRunDb.close();
   }
 
-  // Init complete — set ready ONLY if auto-ingest is not running.
-  // Auto-ingest transitions to ready/success/error on its own via updateStatus().
-  if (!_autoIngestDone) {
-    updateStatus("ready");
-  }
+  // Init complete — the deferred ingest reports its own scheduled/busy/ok sequence later.
+  updateStatus("ready");
 
   // ---- Tool definitions ----
 
@@ -762,6 +784,9 @@ const _serverPlugin = async (input: PluginInput): Promise<Hooks> => {
       }
     },
     "event": async (eventInput) => {
+      // Startup-complete signal for the deferred auto-ingest (#258).
+      deferredIngest?.onEvent(eventInput.event.type);
+
       // Capture session ID as soon as a session exists.
       if (eventInput.event.type === "session.created") {
         const { sessionID } = eventInput.event.properties as { sessionID?: string };
@@ -814,6 +839,12 @@ const _serverPlugin = async (input: PluginInput): Promise<Hooks> => {
       brain_kb_stats,
     },
     dispose: async () => {
+      // Cancel a still-pending timer so a reload reschedules cleanly. A run
+      // already in flight is left alone; the shared guard blocks a second.
+      if (deferredIngest && !deferredIngest.isRunning()) {
+        deferredIngest.dispose();
+        deferredIngests.delete(normDir);
+      }
       stopStatusServer();
     },
   };
