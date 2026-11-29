@@ -29,23 +29,6 @@ describe("dist-integrity", () => {
     _setStatusReporterForTests(createStatusReporter());
   });
 
-  test("plugin-lib tui-components declarations exist for the TUI typecheck", () => {
-    expect(
-      existsSync(
-        join(
-          import.meta.dir,
-          "..",
-          "node_modules",
-          "@four-bytes",
-          "opencode-plugin-lib",
-          "dist",
-          "tui-components",
-          "index.d.ts",
-        ),
-      ),
-    ).toBe(true);
-  });
-
   test("server publishes status on the shared plugin-lib channel", () => {
     expect(dist).toContain("status/plugin");
   });
@@ -67,13 +50,12 @@ describe("dist-integrity", () => {
     expect(shared).not.toContain("package.json");
   });
 
-  test("TUI bundle subscribes through the shared bus and uses the shared components", () => {
+  test("TUI bundle mounts the shared status components through the slot bridge", () => {
     const tui = readFileSync(TUI_DIST_PATH, "utf-8");
-    expect(tui).toContain("useServiceBus");
-    expect(tui).toContain("tui-components");
-    expect(tui).not.toContain("StatusPanel");
-    expect(tui).not.toContain("StatusLine");
-    expect(tui).not.toContain("usePluginStatuses");
+    expect(tui).toContain("useSlotStatusBridge");
+    expect(tui).toContain("StatusPanel");
+    expect(tui).toContain("StatusLine");
+    expect(tui).not.toContain("BrainStatusBar");
   });
 
   test("inlined progress/spinner artifacts are no longer emitted", () => {
@@ -82,49 +64,27 @@ describe("dist-integrity", () => {
   });
 });
 
-// Issue #255 — decision option B: keep the server-side `reportStatus`/dedupe/
-// idempotent replay untouched and restore the pre-PR live status row. The row
-// owns Solid signals and is fed from the shared channel `status/plugin/brain`,
-// so the host renderer repaints it; no plugin-lib StatusPanel/StatusLine mount.
-describe("tui status surface (#255)", () => {
+// Issue #260 — plugin-lib v0.12.2 fixes the StatusPanel/StatusLine mount loop.
+// Brain mounts the shared components inside renderer-owned slot components and
+// reads the retained list through `useSlotStatusBridge(api.renderer)`.
+describe("tui status surface (#260)", () => {
   const src = readFileSync(join(import.meta.dir, "..", "src", "tui.tsx"), "utf-8");
   const count = (haystack: string, needle: string) => haystack.split(needle).length - 1;
 
-  test("imports the renderer primitives and subscribes to status/plugin/brain", () => {
-    expect(src).toMatch(/import\s*\{\s*createSignal,\s*Show\s*\}\s*from\s*"solid-js"/);
-    expect(src).toContain('useServiceBus("status", () => "plugin", "brain"');
+  test("mounts exactly one StatusPanel and one StatusLine", () => {
+    expect(count(src, "<StatusPanel")).toBe(1);
+    expect(count(src, "<StatusLine")).toBe(1);
   });
 
-  test("renders exactly one ProgressBar site and two Spinner sites", () => {
-    expect(count(src, "<ProgressBar")).toBe(1);
-    expect(count(src, "<StatusProgress")).toBe(2);
-    expect(count(src, "<Spinner")).toBe(2);
-    expect(src).toContain('"connecting…"');
+  test("uses the slot bridge with the host renderer in both components", () => {
+    expect(count(src, "useSlotStatusBridge(props.api.renderer)")).toBe(2);
   });
 
-  test("does not mount the looping plugin-lib guarded components", () => {
-    expect(count(src, "<StatusPanel")).toBe(0);
-    expect(count(src, "<StatusLine")).toBe(0);
-    expect(src).not.toContain("usePluginStatuses");
-    expect(src).not.toContain("createRoot");
-    expect(src).not.toContain("createMemo");
-    expect(src).not.toContain("status-port-");
-    expect(src).not.toContain("discoverPollEndpoint");
-    expect(src).not.toContain("deriveProjectId");
-  });
-
-  test("rendering is read-only: never mutates status and never imports ./status", () => {
-    for (const mutation of [
-      "updateStatus",
-      "reportStatus",
-      "publishStatus",
-      "setSessionId",
-      "clearBrainStatus",
-    ]) {
-      expect(src).not.toContain(mutation);
-    }
-    expect(src).not.toContain('"./status"');
-    expect(src).not.toContain("'./status'");
+  test("no brain-owned row and no direct bus subscription", () => {
+    expect(src).not.toContain("BrainStatusBar");
+    expect(src).not.toContain("createRoot(");
+    expect(src).not.toContain('useServiceBus("status"');
+    expect(src).not.toContain("status/plugin/brain");
   });
 });
 
@@ -137,6 +97,7 @@ describe("brain status -> plugin-lib report (#255)", () => {
       state: "busy",
       summary: "ingesting…",
       progress: { current: 3, total: 10 },
+      version: "1.8.23",
     });
   });
 
@@ -161,9 +122,11 @@ describe("brain status -> plugin-lib report (#255)", () => {
       state: "ok",
       summary: "Indexed 2",
     });
-    expect(toReportStatus("ready", undefined, "1.8.23")).toMatchObject({
+    expect(toReportStatus("ready", undefined, "1.8.23")).toEqual({
+      plugin: "brain",
       state: "ok",
-      summary: "v1.8.23 ready",
+      summary: "ready",
+      version: "1.8.23",
     });
   });
 
@@ -206,7 +169,8 @@ describe("session attach replays the retained status (#255 stuck-row fix)", () =
     expect(calls.at(-1)).toMatchObject({
       plugin: "brain",
       state: "ok",
-      summary: "v9.9.9 ready",
+      summary: "ready",
+      version: "9.9.9",
     });
 
     setSessionId("sess-a");
@@ -225,6 +189,21 @@ describe("session attach replays the retained status (#255 stuck-row fix)", () =
     // A changed payload publishes.
     updateStatus("busy", { text: "y" });
     expect(calls.length).toBe(3);
+  });
+
+  test("the version is retained across a later status", () => {
+    const { calls, reporter } = callsReporter();
+    _setStatusReporterForTests(reporter);
+
+    initVersion("9.9.9");
+    updateStatus("busy", { text: "x" });
+
+    expect(calls.at(-1)).toMatchObject({
+      plugin: "brain",
+      state: "busy",
+      summary: "x",
+      version: "9.9.9",
+    });
   });
 
   test("clearBrainStatus stops publishes until the next activation and resets the dedupe", async () => {
