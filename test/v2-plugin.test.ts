@@ -160,6 +160,8 @@ describe("V2 setup", () => {
     };
     expect(schema.type).toBe("object");
     expect(schema.properties.path.default).toBe(".");
+    // A dialect marker is noise for the tool registry.
+    expect((schema as { $schema?: unknown }).$schema).toBeUndefined();
     // A defaulted V1 field must not become required in V2.
     expect(schema.required ?? []).not.toContain("path");
 

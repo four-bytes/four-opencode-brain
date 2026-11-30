@@ -46,7 +46,10 @@ export interface ToolLocation {
  * `required`, so the model may omit them exactly like in V1.
  */
 export function toJsonSchema(args: ToolDefinition["args"]): unknown {
-  return tool.schema.toJSONSchema(tool.schema.object(args), { io: "input" });
+  const json = tool.schema.toJSONSchema(tool.schema.object(args), { io: "input" }) as Record<string, unknown>;
+  // A dialect marker is noise for the tool registry.
+  delete json.$schema;
+  return json;
 }
 
 /** Normalises a V1 tool result (string or `{ output, ... }`) into a V2 result. */
