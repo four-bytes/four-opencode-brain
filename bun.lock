@@ -5,7 +5,7 @@
     "": {
       "name": "@four-bytes/four-opencode-brain",
       "dependencies": {
-        "@four-bytes/opencode-plugin-lib": "github:four-bytes/four-opencode-plugin-lib#v0.12.6",
+        "@four-bytes/opencode-plugin-lib": "github:four-bytes/four-opencode-plugin-lib#v0.13.0",
         "@opencode-ai/plugin": "1.16.2",
         "@opentui/core": "0.4.5",
         "@opentui/solid": "0.4.5",
@@ -81,7 +81,7 @@
 
     "@babel/types": ["@babel/types@7.29.7", "", { "dependencies": { "@babel/helper-string-parser": "^7.29.7", "@babel/helper-validator-identifier": "^7.29.7" } }, "sha512-4zBIxpPzowiZpusoFkyGVwakdRJUyuH5PxQ/PrqghfdFWWasvnCdPfQXHrenDai+gyLARulZjZowCOj6fjT4pA=="],
 
-    "@four-bytes/opencode-plugin-lib": ["@four-bytes/opencode-plugin-lib@github:four-bytes/four-opencode-plugin-lib#a74b4cf", { "peerDependencies": { "@opencode-ai/plugin": ">=1.16.0", "@opentui/core": "^0.4.1", "@opentui/solid": "^0.4.5", "solid-js": "^1.9.13" }, "optionalPeers": ["@opentui/core", "@opentui/solid", "solid-js"] }, "four-bytes-four-opencode-plugin-lib-a74b4cf", "sha512-b035SR2dO2AqJq/q0MAAns7Ed37xsuRFcJff1oRf+9ek3WaBeY1WgyQHeCpinhk1DpBAcVyig3PcNOfeYe3keQ=="],
+    "@four-bytes/opencode-plugin-lib": ["@four-bytes/opencode-plugin-lib@github:four-bytes/four-opencode-plugin-lib#35d9ad9", { "peerDependencies": { "@opencode-ai/plugin": ">=1.16.0", "@opentui/core": "^0.4.1", "@opentui/solid": "^0.4.5", "solid-js": "^1.9.13" }, "optionalPeers": ["@opentui/core", "@opentui/solid", "solid-js"] }, "four-bytes-four-opencode-plugin-lib-35d9ad9", "sha512-Xy9HABPEG4Fz7MflI4KZg/VGtgwZM00Mw2Ko0HU0ZXSP7H7n4yoYaKI+i8UdgIS5JvqEGEVZzUHlWKwDJdFOLg=="],
 
     "@huggingface/jinja": ["@huggingface/jinja@0.5.9", "", {}, "sha512-uWTG+l3VJRsl7EXxYizuL3P+cCPoc3cRqbWWRcQN0FhejRfbdq0RNhCmbY/YDtnTcz9icdLYuLDjsnz4d8JMuw=="],
 

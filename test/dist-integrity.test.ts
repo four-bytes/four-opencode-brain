@@ -95,6 +95,13 @@ describe("tui status surface (#255)", () => {
     expect(src).toContain('useServiceBus("status", () => "plugin", "brain"');
   });
 
+  test("progress bar colours come from the opencode theme, no literals (#266)", () => {
+    expect(src).toContain("statusThemeFromOpencode(theme())");
+    expect(src).toContain("fillBg={colors().busy}");
+    expect(src).toContain("unfillBg={colors().track}");
+    expect(src).not.toMatch(/"#[0-9a-fA-F]{3,6}"/);
+  });
+
   test("renders exactly one ProgressBar site and two Spinner sites", () => {
     expect(count(src, "<ProgressBar")).toBe(1);
     expect(count(src, "<StatusProgress")).toBe(2);
@@ -136,6 +143,7 @@ describe("brain status -> plugin-lib report (#255)", () => {
       plugin: "brain",
       state: "busy",
       summary: "ingesting…",
+      version: "1.8.23",
       progress: { current: 3, total: 10 },
     });
   });
@@ -161,10 +169,13 @@ describe("brain status -> plugin-lib report (#255)", () => {
       state: "ok",
       summary: "Indexed 2",
     });
+    // version once (#266): not in the summary, carried in the version field
     expect(toReportStatus("ready", undefined, "1.8.23")).toMatchObject({
       state: "ok",
-      summary: "v1.8.23 ready",
+      summary: "ready",
+      version: "1.8.23",
     });
+    expect(toReportStatus("ready", undefined, "").version).toBeUndefined();
   });
 
   test("warning maps to warn and error maps to error", () => {
@@ -206,7 +217,8 @@ describe("session attach replays the retained status (#255 stuck-row fix)", () =
     expect(calls.at(-1)).toMatchObject({
       plugin: "brain",
       state: "ok",
-      summary: "v9.9.9 ready",
+      summary: "ready",
+      version: "9.9.9",
     });
 
     setSessionId("sess-a");

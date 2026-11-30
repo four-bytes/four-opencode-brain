@@ -26,6 +26,14 @@ let busCalls: BusCall[] = [];
 mock.module("@four-bytes/opencode-plugin-lib/tui-components", () => ({
   ProgressBar: () => null,
   Spinner: () => null,
+  statusThemeFromOpencode: () => ({
+    ok: "#7fd88f",
+    warn: "#f5a742",
+    error: "#e06c75",
+    busy: "#56b6c2",
+    muted: "#808080",
+    track: "#1e1e1e",
+  }),
 }));
 
 // Bus subscription: count calls, capture the arguments and the callback.
@@ -95,8 +103,8 @@ afterAll(() => {
 
 describe("statusView maps the shared plugin status (#255)", () => {
   test("ok: ready text, success tone", () => {
-    expect(tuiModule.statusView(status("ok", "v1.8.23 ready"))).toEqual({
-      statusText: "v1.8.23 ready",
+    expect(tuiModule.statusView(status("ok", "ready"))).toEqual({
+      statusText: "ready",
       current: 0,
       total: 0,
       tone: "success",
@@ -157,7 +165,7 @@ describe("isStatusCleared detects the plugin-lib clear payload (#255)", () => {
   });
 
   test("false for a normal PluginStatus", () => {
-    expect(tuiModule.isStatusCleared(status("ok", "v1.8.23 ready"))).toBe(false);
+    expect(tuiModule.isStatusCleared(status("ok", "ready"))).toBe(false);
   });
 
   test("false for non-object payloads", () => {
