@@ -67,13 +67,18 @@ describe("dist-integrity", () => {
     expect(shared).not.toContain("package.json");
   });
 
-  test("TUI bundle subscribes through the shared bus and uses the shared components", () => {
+  test("TUI bundle uses the one own-status slot bridge and the shared components", () => {
     const tui = readFileSync(TUI_DIST_PATH, "utf-8");
-    expect(tui).toContain("useServiceBus");
+    expect(tui).toContain("useSlotStatusBridge");
     expect(tui).toContain("tui-components");
-    expect(tui).not.toContain("StatusPanel");
-    expect(tui).not.toContain("StatusLine");
-    expect(tui).not.toContain("usePluginStatuses");
+    expect(tui).toContain("StatusPanel");
+    expect(tui).toContain("StatusLine");
+    expect(tui).toContain("statusThemeFromOpencode");
+    expect(tui).not.toContain("useServiceBus");
+    expect(tui).not.toContain("allPlugins");
+    expect(tui).not.toMatch(
+      /(?:from\s*|import\s*\(?\s*|require\s*\(\s*)["']solid-js(?:\/[^"']*)?["']/,
+    );
   });
 
   test("inlined progress/spinner artifacts are no longer emitted", () => {
@@ -82,42 +87,35 @@ describe("dist-integrity", () => {
   });
 });
 
-// Issue #255 — decision option B: keep the server-side `reportStatus`/dedupe/
-// idempotent replay untouched and restore the pre-PR live status row. The row
-// owns Solid signals and is fed from the shared channel `status/plugin/brain`,
-// so the host renderer repaints it; no plugin-lib StatusPanel/StatusLine mount.
-describe("tui status surface (#255)", () => {
+// Issue #262 — one bridge, brain's own channel only, no per-message render,
+// no whole-list replacement, no second bus. The server-side mapping tests
+// further below are unchanged.
+describe("tui status surface (#262)", () => {
   const src = readFileSync(join(import.meta.dir, "..", "src", "tui.tsx"), "utf-8");
-  const count = (haystack: string, needle: string) => haystack.split(needle).length - 1;
 
-  test("imports the renderer primitives and subscribes to status/plugin/brain", () => {
-    expect(src).toMatch(/import\s*\{\s*createSignal,\s*Show\s*\}\s*from\s*"solid-js"/);
-    expect(src).toContain('useServiceBus("status", () => "plugin", "brain"');
+  test("uses one own-status bridge and the plugin-lib components", () => {
+    expect(src).toContain("useSlotStatusBridge");
+    expect(src).toContain("{ plugin: BRAIN_PLUGIN_ID }");
+    expect(src).toContain("<StatusPanel");
+    expect(src).toContain("<StatusLine");
+    expect(src).toContain("statusThemeFromOpencode");
   });
 
-  test("progress bar colours come from the opencode theme, no literals (#266)", () => {
-    expect(src).toContain("statusThemeFromOpencode(theme())");
-    expect(src).toContain("fillBg={colors().busy}");
-    expect(src).toContain("unfillBg={colors().track}");
-    expect(src).not.toMatch(/"#[0-9a-fA-F]{3,6}"/);
-  });
-
-  test("renders exactly one ProgressBar site and two Spinner sites", () => {
-    expect(count(src, "<ProgressBar")).toBe(1);
-    expect(count(src, "<StatusProgress")).toBe(2);
-    expect(count(src, "<Spinner")).toBe(2);
-    expect(src).toContain('"connecting…"');
-  });
-
-  test("does not mount the looping plugin-lib guarded components", () => {
-    expect(count(src, "<StatusPanel")).toBe(0);
-    expect(count(src, "<StatusLine")).toBe(0);
-    expect(src).not.toContain("usePluginStatuses");
-    expect(src).not.toContain("createRoot");
+  test("no wildcard, no per-message render, no second bus (#262 causes 1-5)", () => {
+    expect(src).not.toContain("allPlugins");
+    expect(src).not.toContain("status/plugin/+");
+    expect(src).not.toContain("useServiceBus");
+    expect(src).not.toMatch(/requestRender\s*\(/);
+    expect(src).not.toContain("createSignal");
     expect(src).not.toContain("createMemo");
-    expect(src).not.toContain("status-port-");
-    expect(src).not.toContain("discoverPollEndpoint");
-    expect(src).not.toContain("deriveProjectId");
+    expect(src).not.toMatch(/<For\b/);
+    expect(src).not.toContain("BusTui");
+  });
+
+  test("no plain solid-js import in the TUI source", () => {
+    expect(src).not.toMatch(
+      /(?:from\s*|import\s*\(?\s*|require\s*\(\s*)["']solid-js(?:\/[^"']*)?["']/,
+    );
   });
 
   test("rendering is read-only: never mutates status and never imports ./status", () => {

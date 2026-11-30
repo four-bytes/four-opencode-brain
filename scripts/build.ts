@@ -1,4 +1,5 @@
 import { rmSync, renameSync } from "node:fs";
+import { assertNoPlainSolidImports } from "./check-tui-runtime";
 
 const { version } = (await Bun.file("package.json").json()) as { version: string };
 const versionLiteral = JSON.stringify(version);
@@ -45,6 +46,10 @@ if (!sharedSource.includes("__BRAIN_BUILD_VERSION__")) {
   );
 }
 await Bun.write(sharedFile, `const __BRAIN_BUILD_VERSION__ = ${versionLiteral};\n${sharedSource}`);
+
+// 6. Host Solid runtime only (plugin-lib #79 / brain #262): fail the build if
+// any shipped dist module imports plain solid-js instead of the host runtime.
+assertNoPlainSolidImports("dist");
 
 // Report outputs
 for (const out of server.outputs) {
