@@ -9,11 +9,22 @@ type LogLevel = "debug" | "info" | "warn" | "error";
 const logThrottle = createThrottle();
 let silent = false;
 let _logClient: any = null;
+let _logSink: ((level: LogLevel, line: string) => void) | null = null;
 let _startupLogged = false;
 
 export function setLogClient(client: any): void {
   _logClient = client;
   _startupLogged = false; // reset gate so startup message fires on the new client
+}
+
+/**
+ * Extra destination for log lines when there is no V1 `client.app.log` — the V2
+ * server part has none. The sink receives the already formatted line, after the
+ * debug gate, throttle and `silent` suppression, so it never re-enables chatter
+ * that V1 would have dropped. Pass `null` on dispose.
+ */
+export function setLogSink(sink: ((level: LogLevel, line: string) => void) | null): void {
+  _logSink = sink;
 }
 
 function shouldLog(key: string, intervalMs: number = 60000): boolean {
@@ -63,6 +74,11 @@ export function log(
   }
 
   // Console output — startup message (plugin mode), or all messages (CLI / standalone mode)
+  // V2 has no `client.app.log`; its setup installs a console sink instead.
+  if (!_logClient && _logSink) {
+    _logSink(level, line);
+    return;
+  }
   if (level === "error") console.error(line);
   else if (level === "warn") console.warn(line);
   else if (!silent) console.log(line);

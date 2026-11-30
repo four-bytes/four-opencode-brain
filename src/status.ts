@@ -149,7 +149,7 @@ export function setSessionId(id: string): void {
   publishStatus(_current);
 }
 
-export function initStatus(client: PluginInput["client"], _directory: string): void {
+export function initStatus(client: PluginInput["client"] | null, _directory: string): void {
   _client = client;
   // A new activation reopens publishing after a previous dispose.
   _closed = false;

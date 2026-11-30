@@ -1,5 +1,24 @@
 # Changelog
 
+## v1.10.0 (2026-11-30)
+
+### Added
+
+- The server part now loads in **OpenCode V2 and V1 from one default export** (#268). `setup()` registers the same ten brain tools through `ctx.tool.transform` (names, descriptions and JSON Schemas identical to the V1 `tool()` map), maps `experimental.chat.system.transform` onto `ctx.session.hook("context")`, `chat.message` onto `ctx.session.hook("prompt")`, the `event` hook onto `ctx.event.subscribe({ signal })`, and `dispose` onto the cleanup function returned by `setup`. The V2 `event` stream reads session messages through `ctx.session.context({ sessionID })` instead of the V1 REST client.
+- `src/tools.ts` holds the shared tool definitions; `src/v2-adapter.ts` converts the V1 zod args to JSON Schema and normalises results to `{ content }`. `bun add @opencode/plugin@2.4.3` (bundled: only the identity `define`).
+
+### Changed
+
+- `src/logger.ts` gained `setLogSink()`: the V2 setup installs a console sink because V2 has no `client.app.log`. The debug gate, throttle and `silent` suppression still apply, so V1-protected chatter stays quiet.
+- `src/status.ts` `initStatus()` accepts `null`: V2 has no `client.tui`, so status still goes over the plugin-lib bus but toasts/toast status stay V1-only.
+- `package.json` gained a `main` entry so directory-path plugin loading resolves the same as the sibling plugins.
+
+### Known gaps (V2)
+
+- `chat.message`'s synthetic `[Memory stored]` acknowledgement part cannot be appended in V2; the memory is still captured, but the model receives no hint message.
+- V2 tool contexts expose `progress()` (Effect-based) instead of `metadata()`; brain's titles/metadata are no-ops there.
+- The TUI part (`src/tui.tsx`) is unchanged and remains V1-only.
+
 ## v1.9.1 (2026-11-30)
 
 ### Changed
