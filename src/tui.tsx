@@ -4,7 +4,7 @@ import { createSignal, Show } from "solid-js";
 import type { TuiPlugin, TuiPluginApi } from "@opencode-ai/plugin/tui";
 import type { RGBA } from "@opentui/core";
 import { useServiceBus } from "@four-bytes/opencode-plugin-lib/tui";
-import { ProgressBar, Spinner } from "@four-bytes/opencode-plugin-lib/tui-components";
+import { ProgressBar, Spinner, statusThemeFromOpencode } from "@four-bytes/opencode-plugin-lib/tui-components";
 import type { PluginStatus } from "@four-bytes/opencode-plugin-lib/tui";
 import { VERSION } from "./shared";
 
@@ -98,6 +98,11 @@ function BrainStatusBar(props: { variant: "sidebar" | "home"; api: TuiPluginApi 
   const indicatorColor = () => (connecting() ? theme().error : hasError() ? theme().error : fg());
   const textColor = () => (connecting() ? theme().error : theme().textMuted);
 
+  // Theme colours as hex (plugin-lib #83): busy → info, track → backgroundElement.
+  // The bar only shows while busy; its label colour is picked for contrast.
+  // Plain accessor on purpose (no memo): the #255 guard keeps extra reactive nodes out of the row.
+  const colors = () => statusThemeFromOpencode(theme());
+
   // Single ProgressBar render site shared by both variants. Keeping the bar in
   // one declaration makes a second (orphan) mount in either variant impossible.
   const StatusProgress = (p: { barWidth: number }) => (
@@ -107,8 +112,8 @@ function BrainStatusBar(props: { variant: "sidebar" | "home"; api: TuiPluginApi 
       showLabel={false}
       width="auto"
       barWidth={p.barWidth}
-      fillBg="#aaa"
-      fillFg="#000"
+      fillBg={colors().busy}
+      unfillBg={colors().track}
     />
   );
 

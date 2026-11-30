@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.9.1 (2026-11-30)
+
+### Changed
+
+- The version shows once: the status summary is `ready` instead of `v<version> ready`, because the row already reads `🧠 <version>`. The version travels in the plugin-lib `version` field of every published status, so `StatusPanel` can show it (#266).
+- The progress bar follows the opencode theme via plugin-lib v0.13.0 `statusThemeFromOpencode`: fill = `info` (busy), track = `backgroundElement`, label black/white by contrast. The fixed `#aaa` / `#000` are gone (#266).
+- Bumped `@four-bytes/opencode-plugin-lib` to v0.13.0.
+
 ## v1.9.0 (2026-11-29)
 
 ### Changed

@@ -60,14 +60,17 @@ function statusKey(input: ReportStatusInput): string {
     input.plugin,
     input.state,
     input.summary,
+    input.version,
     input.detail,
     input.progress?.current,
     input.progress?.total,
   ]);
 }
 
-function defaultSummary(state: StatusState, version: string): string {
-  const ready = version ? `v${version} ready` : "ready";
+// The version is not part of the summary: the TUI row already shows `🧠 <version>`,
+// and the plugin-lib `version` field carries it for StatusPanel (#266).
+function defaultSummary(state: StatusState): string {
+  const ready = "ready";
   switch (state) {
     case "busy":
       return "working…";
@@ -101,8 +104,9 @@ export function toReportStatus(
 ): ReportStatusInput {
   const mapped: PluginStatusState =
     state === "success" || state === "ready" ? "ok" : state === "warning" ? "warn" : state;
-  const summary = opts?.text?.trim() || defaultSummary(state, version);
+  const summary = opts?.text?.trim() || defaultSummary(state);
   const input: ReportStatusInput = { plugin: PLUGIN_ID, state: mapped, summary };
+  if (version) input.version = version;
   if (state === "busy") {
     const progress = normalizeProgress(opts);
     if (progress) input.progress = progress;
@@ -133,7 +137,7 @@ function publishStatus(input: ReportStatusInput): void {
 /** Initialize the reported version and publish an immediate, non-transient state. */
 export function initVersion(v: string): void {
   _version = v;
-  publishStatus(toReportStatus("ready", { text: `v${v} ready` }));
+  publishStatus(toReportStatus("ready"));
 }
 
 export function setSessionId(id: string): void {
