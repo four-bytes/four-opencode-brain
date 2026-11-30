@@ -74,7 +74,12 @@ export function v1ToolContext(directory: string, context: V2ToolContext): ToolCo
     agent: context.agent,
     directory,
     worktree: directory,
-    abort: context.signal,
+    // Lazy: V2 opts a tool into cooperative stop only when the tool body reads
+    // `ToolContext.signal`. Reading `context.signal` eagerly here would opt every
+    // tool in, so expose it through a getter instead.
+    get abort() {
+      return context.signal;
+    },
     metadata: () => {},
     ask: async () => {},
   };

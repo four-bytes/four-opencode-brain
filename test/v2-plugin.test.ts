@@ -25,23 +25,37 @@ mkdirSync(join(projectDir, ".git"), { recursive: true });
 type Hook = (event: unknown) => Promise<void> | void;
 
 interface FakeEvent {
+  id: string;
+  created: number;
   type: string;
   data: Record<string, unknown>;
 }
+
+const DEFAULT_CONTEXT_MESSAGES: unknown[] = [
+  { type: "user", text: "we considered redis but chose sqlite" },
+  { type: "assistant", content: [{ type: "text", text: "the fix is to checkpoint the WAL" }] },
+];
 
 function createFakeContext() {
   const registered: V2ToolRegistration[] = [];
   const hooks = new Map<string, Hook>();
   const queue: FakeEvent[] = [];
   const contextCalls: string[] = [];
+  let contextMessages: unknown[] = [...DEFAULT_CONTEXT_MESSAGES];
   let wake: (() => void) | null = null;
   let closed = false;
+  let iteratorDone = false;
+  let capturedSignal: AbortSignal | undefined;
+  let eventSeq = 0;
 
   const asyncIterator = (signal?: AbortSignal) => ({
     async next(): Promise<IteratorResult<FakeEvent>> {
       for (;;) {
         if (queue.length > 0) return { value: queue.shift()!, done: false };
-        if (closed || signal?.aborted) return { value: undefined, done: true };
+        if (closed || signal?.aborted) {
+          iteratorDone = true;
+          return { value: undefined, done: true };
+        }
         await new Promise<void>((resolve) => {
           wake = resolve;
           signal?.addEventListener("abort", () => {
@@ -60,7 +74,7 @@ function createFakeContext() {
     options: {},
     location: {
       directory: projectDir,
-      project: { directory: projectDir },
+      project: { id: "project-id", directory: projectDir, canonical: projectDir },
     },
     tool: {
       transform: async (callback: (editor: { add: (tool: V2ToolRegistration) => void }) => void) => {
@@ -75,24 +89,78 @@ function createFakeContext() {
       },
       context: async ({ sessionID }: { sessionID: string }) => {
         contextCalls.push(sessionID);
-        return [
-          { type: "user", text: "we considered redis but chose sqlite" },
-          { type: "assistant", content: [{ type: "text", text: "the fix is to checkpoint the WAL" }] },
-        ];
+        return contextMessages;
       },
     },
     event: {
-      subscribe: (options?: { signal?: AbortSignal }) => asyncIterator(options?.signal),
+      subscribe: (options?: { signal?: AbortSignal }) => {
+        capturedSignal = options?.signal;
+        return asyncIterator(options?.signal);
+      },
     },
   };
 
-  const push = (event: FakeEvent) => {
+  const push = (event: { type: string; data: Record<string, unknown> }) => {
+    queue.push({ id: `evt-${++eventSeq}`, created: Date.now(), ...event });
+    wake?.();
+    wake = null;
+  };
+
+  // Enqueue an already-built event as-is (no spread), so accessor properties
+  // such as a throwing `data` getter survive into the subscription.
+  const pushRaw = (event: FakeEvent) => {
     queue.push(event);
     wake?.();
     wake = null;
   };
 
-  return { ctx, registered, hooks, push, contextCalls };
+  const setContextMessages = (messages: unknown[]) => {
+    contextMessages = messages;
+  };
+
+  return {
+    ctx,
+    registered,
+    hooks,
+    push,
+    pushRaw,
+    contextCalls,
+    setContextMessages,
+    get signal() {
+      return capturedSignal;
+    },
+    get iteratorDone() {
+      return iteratorDone;
+    },
+  };
+}
+
+type V2SetupContext = Parameters<typeof plugin.setup>[0];
+
+/**
+ * The fake mirrors only the slice of the V2 plugin context the plugin touches.
+ * Cast once here, at the setup boundary, instead of sprinkling `as never`
+ * through every test.
+ */
+function setupPlugin(ctx: ReturnType<typeof createFakeContext>["ctx"]) {
+  return plugin.setup(ctx as unknown as V2SetupContext);
+}
+
+/**
+ * Minimal V2 tool context. The adapter reads only `sessionID`/`messageID`/`agent`/
+ * `signal`; `id`, `progress` and `tool` are the other required V2 fields, kept as
+ * cheap no-ops so the fake stays close to the real shape.
+ */
+function makeToolContext(overrides: { signal?: AbortSignal } = {}) {
+  return {
+    id: "call-1",
+    sessionID: "session",
+    messageID: "message",
+    agent: "build",
+    signal: overrides.signal ?? new AbortController().signal,
+    progress: async () => {},
+    tool: { call: async () => ({}) },
+  };
 }
 
 async function flush(): Promise<void> {
@@ -129,7 +197,7 @@ describe("default export", () => {
 describe("V2 setup", () => {
   test("registers the same ten tools as V1", async () => {
     const { ctx, registered } = createFakeContext();
-    const cleanup = await plugin.setup(ctx as never);
+    const cleanup = await setupPlugin(ctx);
 
     const expected = [
       "brain_ingest",
@@ -150,7 +218,7 @@ describe("V2 setup", () => {
 
   test("publishes object JSON schemas that keep optional/defaulted fields optional", async () => {
     const { ctx, registered } = createFakeContext();
-    await plugin.setup(ctx as never);
+    await setupPlugin(ctx);
 
     const ingest = registered.find((tool) => tool.name === "brain_ingest");
     const schema = ingest?.input as {
@@ -172,15 +240,10 @@ describe("V2 setup", () => {
 
   test("re-parses input through zod and normalises results to { content }", async () => {
     const { ctx, registered } = createFakeContext();
-    const cleanup = await plugin.setup(ctx as never);
+    const cleanup = await setupPlugin(ctx);
 
     const stats = registered.find((tool) => tool.name === "brain_kb_stats");
-    const result = await stats?.execute({}, {
-      sessionID: "session",
-      messageID: "message",
-      agent: "build",
-      signal: new AbortController().signal,
-    });
+    const result = await stats?.execute({}, makeToolContext());
     expect(typeof result?.content).toBe("string");
     const parsed = JSON.parse(result!.content) as { totalEntries?: number };
     expect(parsed.totalEntries).toBeGreaterThanOrEqual(0);
@@ -190,9 +253,16 @@ describe("V2 setup", () => {
 
   test("maps the layer pipeline onto the V2 context hook", async () => {
     const { ctx, hooks } = createFakeContext();
-    const cleanup = await plugin.setup(ctx as never);
+    const cleanup = await setupPlugin(ctx);
 
-    const event = { sessionID: "session", system: [] as Array<{ type: string; text: string }> };
+    const event = {
+      sessionID: "session",
+      agent: "build",
+      system: [] as Array<{ type: string; text: string }>,
+      messages: [],
+      options: {},
+      tools: {},
+    };
     await hooks.get("context")?.(event);
 
     expect(event.system.length).toBeGreaterThan(0);
@@ -204,26 +274,28 @@ describe("V2 setup", () => {
 
   test("auto-captures an explicit memory trigger from the V2 prompt hook", async () => {
     const { ctx, hooks, registered } = createFakeContext();
-    const cleanup = await plugin.setup(ctx as never);
+    const cleanup = await setupPlugin(ctx);
 
     await hooks.get("prompt")?.({
       sessionID: "session",
+      messageID: "message",
       prompt: { text: "remember this: the WAL must be checkpointed" },
+      delivery: "steer",
     });
 
     const memory = registered.find((tool) => tool.name === "brain_memory");
     const result = await memory?.execute(
       { mode: "search", query: "checkpointed" },
-      { sessionID: "session", messageID: "message", agent: "build", signal: new AbortController().signal },
+      makeToolContext(),
     );
     expect(result?.content).toContain("checkpointed");
 
     await (cleanup as () => Promise<void>)();
   });
 
-  test("reads session context on session.idle and aborts the subscription on cleanup", async () => {
+  test("reads session context on session.idle", async () => {
     const { ctx, hooks, push, contextCalls } = createFakeContext();
-    const cleanup = await plugin.setup(ctx as never);
+    const cleanup = await setupPlugin(ctx);
 
     // session.created is handled without touching the DB.
     push({ type: "session.created", data: { sessionID: "sid-1" } });
@@ -237,16 +309,95 @@ describe("V2 setup", () => {
 
     await (cleanup as () => Promise<void>)();
   });
+
+  test("a throwing event handler does not kill the subscription", async () => {
+    const { ctx, pushRaw, contextCalls } = createFakeContext();
+    const cleanup = await setupPlugin(ctx);
+
+    // First event: reading `data` throws inside the handler. The subscription
+    // must survive and keep delivering later events.
+    const poisoned: FakeEvent = {
+      id: "evt-boom",
+      created: Date.now(),
+      type: "session.created",
+      data: {},
+    };
+    Object.defineProperty(poisoned, "data", {
+      get() {
+        throw new Error("boom");
+      },
+    });
+    pushRaw(poisoned);
+
+    pushRaw({
+      id: "evt-keep",
+      created: Date.now(),
+      type: "session.idle",
+      data: { sessionID: "sid-keep" },
+    });
+
+    await flush();
+    expect(contextCalls).toContain("sid-keep");
+
+    await (cleanup as () => Promise<void>)();
+  });
+
+  test("session.idle auto-captures user turns but ignores system/synthetic text", async () => {
+    const { ctx, registered, push, setContextMessages } = createFakeContext();
+    const cleanup = await setupPlugin(ctx);
+
+    const memory = registered.find((tool) => tool.name === "brain_memory");
+
+    // A system message with decision text must not be auto-captured.
+    setContextMessages([
+      { type: "system", text: "we considered zorblax but chose frobnicator" },
+    ]);
+    push({ type: "session.idle", data: { sessionID: "sid-system" } });
+    await flush();
+    const miss = await memory?.execute({ mode: "search", query: "zorblax" }, makeToolContext());
+    expect(miss?.content).not.toContain("zorblax");
+
+    // A user turn with decision text is captured (V1 parity: conversational only).
+    setContextMessages([
+      { type: "user", text: "we considered quokka but chose defenestrator" },
+    ]);
+    push({ type: "session.idle", data: { sessionID: "sid-user" } });
+    await flush();
+    const hit = await memory?.execute({ mode: "search", query: "quokka" }, makeToolContext());
+    expect(hit?.content).toContain("quokka");
+
+    await (cleanup as () => Promise<void>)();
+  });
+
+  test("aborts the event subscription on cleanup and finishes the iterator", async () => {
+    const fake = createFakeContext();
+    const cleanup = await setupPlugin(fake.ctx);
+
+    const signal = fake.signal;
+    expect(signal).toBeDefined();
+    expect(signal!.aborted).toBe(false);
+
+    await cleanup();
+    await flush();
+
+    expect(signal!.aborted).toBe(true);
+    expect(fake.iteratorDone).toBe(true);
+  });
 });
+
+type V1ServerInput = Parameters<typeof plugin.server>[0];
+type V1DisposeInput = Parameters<NonNullable<Awaited<ReturnType<typeof plugin.server>>["dispose"]>>[0];
 
 describe("V1 server", () => {
   test("still returns the tool map and all four V1 hooks", async () => {
-    const hooks = await plugin.server({
-      client: {} as never,
-      project: { worktree: projectDir } as never,
+    // Cast once at the boundary: the stub only carries the fields server() reads.
+    const input = {
+      client: {},
+      project: { worktree: projectDir },
       directory: projectDir,
       worktree: projectDir,
-    } as never);
+    } as unknown as V1ServerInput;
+    const hooks = await plugin.server(input);
 
     expect(Object.keys(hooks.tool ?? {}).sort()).toEqual([
       "brain_ingest",
@@ -265,6 +416,6 @@ describe("V1 server", () => {
     expect(hooks.event).toBeFunction();
     expect(hooks.dispose).toBeFunction();
 
-    await hooks.dispose?.({} as never);
+    await hooks.dispose?.({} as unknown as V1DisposeInput);
   });
 });

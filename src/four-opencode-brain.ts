@@ -436,38 +436,47 @@ const _v2Plugin = define({
     // ---- Events: V1 `event` hook ----
     const abort = new AbortController();
     void (async () => {
+      // Outer try: only stream/subscription failures end the loop. A handler
+      // that throws must not kill the subscription for every later event.
       try {
         for await (const event of ctx.event.subscribe({ signal: abort.signal })) {
-          // Startup-complete signal for the deferred auto-ingest (#258).
-          deferredIngest?.onEvent(event.type);
+          try {
+            // Startup-complete signal for the deferred auto-ingest (#258).
+            deferredIngest?.onEvent(event.type);
 
-          if (event.type === "session.created") {
-            const sessionID = event.data.sessionID;
-            if (sessionID) setSessionId(sessionID);
-            continue;
-          }
+            if (event.type === "session.created") {
+              const sessionID = event.data.sessionID;
+              if (sessionID) setSessionId(sessionID);
+              continue;
+            }
 
-          if (event.type === "session.idle") {
-            const sessionID = event.data.sessionID;
-            let text = "";
-            try {
-              // V1 read `client.session.messages({ limit: 10 })`; V2 exposes the
-              // session context (messages) through the session domain instead.
-              const messages = await ctx.session.context({ sessionID });
-              text = messages
-                .slice(-10)
-                .map(sessionMessageText)
-                .filter((part) => part.length > 0)
-                .join("\n");
-            } catch (err) {
-              log("debug", "autocapture", "Failed to fetch session messages — using event summary", { error: String(err) });
-              text = JSON.stringify(event.data ?? {});
+            if (event.type === "session.idle") {
+              const sessionID = event.data.sessionID;
+              let text = "";
+              try {
+                // V1 read `client.session.messages({ limit: 10 })`; V2 exposes the
+                // session context (messages) through the session domain instead.
+                const messages = await ctx.session.context({ sessionID });
+                // V1 parity: only conversational turns are auto-captured — skip
+                // system/synthetic/skill text before taking the last ten.
+                text = messages
+                  .filter((message) => message.type === "user" || message.type === "assistant")
+                  .slice(-10)
+                  .map(sessionMessageText)
+                  .filter((part) => part.length > 0)
+                  .join("\n");
+              } catch (err) {
+                log("debug", "autocapture", "Failed to fetch session messages — using event summary", { error: String(err) });
+                text = JSON.stringify(event.data ?? {});
+              }
+              if (text) {
+                await onSessionIdle(undefined, text, undefined, null, sessionID);
+              } else {
+                log("debug", "autocapture", "No session text to scan for decisions", { sessionID });
+              }
             }
-            if (text) {
-              await onSessionIdle(undefined, text, undefined, null, sessionID);
-            } else {
-              log("debug", "autocapture", "No session text to scan for decisions", { sessionID });
-            }
+          } catch (err) {
+            log("error", "event", `event handling failed for ${event.type}: ${String(err)}`);
           }
         }
       } catch (err) {
