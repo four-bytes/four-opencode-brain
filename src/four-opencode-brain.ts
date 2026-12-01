@@ -1,25 +1,12 @@
 import type { PluginInput, Hooks } from "@opencode-ai/plugin";
-import { tool } from "@opencode-ai/plugin";
+import { define } from "@opencode/plugin/promise/plugin";
 import { sessionCache } from "./cache";
-import { log, setSilent, setLogClient } from "./logger";
-import { initBrainDatabase, withDbRetry, checkpointDatabase } from "./schema";
+import { log, setSilent, setLogClient, setLogSink } from "./logger";
+import { initBrainDatabase, checkpointDatabase } from "./schema";
 import { ingestPath } from "./ingest";
 import { resolveFiles } from "./ingest/loader";
-import { embedChunks } from "./ingest/embed";
-import { loadVec0, getVec0Error, isVec0Loaded } from "./embed/extensionLoader";
+import { getVec0Error, isVec0Loaded } from "./embed/extensionLoader";
 import { withTimeout, TimeoutError } from "./utils/timeout";
-import { brainSearch, formatSearchResults, type SearchDetail } from "./search/unified";
-import { kbGet, kbAdd, kbRecord, kbReview, kbSearch, deriveEntryKey } from "./knowledge/store";
-import type { KbAddInput, KbRecordInput, KbReviewInput } from "./knowledge/store";
-import {
-  memoryAdd,
-  memorySearch,
-  memoryList,
-  memoryForget,
-  memoryGet,
-  diaryGet,
-  diaryAdd,
-} from "./memory/store";
 import { brainSystemPrompt } from "./hooks/system-prompt";
 import { onChatMessage, onSessionIdle } from "./hooks/auto-capture";
 import { installBrainCommands } from "./commands/brain-slash";
@@ -28,9 +15,11 @@ import { createHookContext, runLayerPipelineWithSources } from "./hook.js";
 import { RepoProfileLayer } from "./layers/repo-profile.js";
 import { TaskSliceLayer } from "./layers/task-slice.js";
 import { sanitizeLayerContent } from "./sanitize.js";
+import { createBrainTools, calculateIngestTimeout } from "./tools";
+import { toV2Registration, type V2ToolEditor } from "./v2-adapter";
 
-import { writeFileSync, mkdirSync, existsSync, statSync } from "fs";
-import { basename, join, resolve, isAbsolute } from "path";
+import { statSync } from "fs";
+import { basename, join, resolve } from "path";
 import { homedir } from "os";
 import { getConfig } from "./config";
 import {
@@ -42,7 +31,9 @@ import {
 } from "./ingest/deferred";
 import { VERSION } from "./shared";
 
-const s = tool.schema;
+import { updateStatus, reportStatus, initStatus, initVersion, setSessionId, clearBrainStatus, toast } from "./status";
+
+const PLUGIN_ID = "four-opencode-brain";
 
 /**
  * One deferred auto-ingest scheduler per project directory (#258). Kept at
@@ -51,41 +42,46 @@ const s = tool.schema;
  */
 const deferredIngests = new Map<string, DeferredIngest>();
 
-type MemoryInputType = "decision" | "pattern" | "fact" | "preference" | "error";
-
 /**
- * Calculate ingest timeout dynamically based on file count.
+ * Shared startup work for both entrypoints: status/log setup, schema init,
+ * deferred auto-ingest scheduling, slash commands, vec0/first-run notices.
  *
- * Heuristic: 10 files/s average throughput, minimum 5 minutes, cap at 30 minutes.
- * Formula: Math.max(300_000, Math.min(1_800_000, fileCount * 100))
- *
- * This replaces the old hard 120s timeout that caused failures on large projects.
+ * API-independent on purpose: V1 passes its `client` (for `app.log` and
+ * `tui.showToast`), V2 passes `null` because neither exists there.
  */
-function calculateIngestTimeout(fileCount: number): number {
-  const PER_FILE_MS = 500;          // 2 files/s — accounts for chunking + embedding + DB writes
-  const MIN_TIMEOUT = 60_000;       // 1 minute minimum
-  const MAX_TIMEOUT = 7_200_000;    // 120 minutes cap
-  // For 2200 files: ~18 min. For 58 files: 60s (min). For 10000 files: ~83 min.
-  return Math.max(MIN_TIMEOUT, Math.min(MAX_TIMEOUT, fileCount * PER_FILE_MS));
+interface BootstrapOptions {
+  directory: string;
+  /** V1 `project.worktree` / V2 `location.project.directory` — used for naming only. */
+  projectDirectory?: string;
+  client: PluginInput["client"] | null;
+  runtime: "v1" | "v2";
 }
 
-/** Unified status updates — see src/status.ts */
-import { updateStatus, reportStatus, initStatus, initVersion, setSessionId, clearBrainStatus, toast } from "./status";
+interface BootstrapResult {
+  deferredIngest: DeferredIngest | null;
+  normDir: string;
+}
 
-
-
-const _serverPlugin = async (input: PluginInput): Promise<Hooks> => {
-  const { client, project, directory, $ } = input;
-
+function bootstrapBrain({ directory, projectDirectory, client, runtime }: BootstrapOptions): BootstrapResult {
   sessionCache.reset();
   initStatus(client, directory);
-  setLogClient(client);
+  if (runtime === "v1") {
+    setLogClient(client);
+    setLogSink(null);
+  } else {
+    // V2 has no `client.app.log`. Mirror the V1 client branch with a console
+    // sink; the debug gate, throttle and `silent` suppression still apply.
+    setLogClient(null);
+    setLogSink((level, line) => {
+      if (level === "error") console.error(line);
+      else if (level === "warn") console.warn(line);
+      else if (level === "debug") console.debug(line);
+      else console.log(line);
+    });
+  }
   initVersion(VERSION);
-  log("info", "init", `v${VERSION} loaded`, { pid: process.pid });
+  log("info", "init", `v${VERSION} loaded`, { pid: process.pid, runtime });
   setSilent(process.env.BRAIN_DEBUG !== "true"); // suppress all subsequent console output unless BRAIN_DEBUG is set
-
-  // Status published via event bus — TUI subscribes to push-based updates
-
 
   // Ensure DB + schema on startup
   try {
@@ -140,7 +136,7 @@ const _serverPlugin = async (input: PluginInput): Promise<Hooks> => {
       toast(`Indexing ${fileCount} files… (timeout: ${timeoutS}s)`, "info", "Brain 🧠");
       progress(0, fileCount);
     } catch {
-      toast(`Indexing ${project ? basename(project.worktree) : "project"}…`, "info", "Brain 🧠");
+      toast(`Indexing ${projectDirectory ? basename(projectDirectory) : "project"}…`, "info", "Brain 🧠");
     }
 
     const ingestDb = initBrainDatabase();
@@ -239,495 +235,49 @@ const _serverPlugin = async (input: PluginInput): Promise<Hooks> => {
   // Init complete — the deferred ingest reports its own scheduled/busy/ok sequence later.
   updateStatus("ready");
 
-  // ---- Tool definitions ----
+  return { deferredIngest, normDir };
+}
 
-  const brain_ingest = tool({
-    description: "Ingest files/directories into the brain index. Uses content-hash dedup to skip unchanged files. Supports .ts, .js, .php, .md.",
-    args: {
-      path: s.string().optional().default(".").describe("File or directory path to ingest (default: .)"),
-      recursive: s.boolean().optional().describe("Recurse into subdirectories (default: true)"),
-      reIndex: s.boolean().optional().describe("Force re-index even if unchanged (default: false)"),
-    },
-    execute: async (args, toolCtx) => {
-      const db = initBrainDatabase();
-      const resolvedPath = resolve(toolCtx.directory, args.path);
-      let timeoutMs = calculateIngestTimeout(0);
-      try {
-        // Resolve path relative to project directory (like RAG plugin does)
-        const name = basename(resolvedPath);
-        toolCtx.metadata({ title: `Indexing ${name}…` });
+/**
+ * Cancel a still-pending timer so a reload reschedules cleanly. A run already in
+ * flight is left alone; the shared guard blocks a second.
+ */
+async function disposeBrain(
+  deferredIngest: DeferredIngest | null,
+  normDir: string,
+  runtime: "v1" | "v2",
+): Promise<void> {
+  if (deferredIngest && !deferredIngest.isRunning()) {
+    deferredIngest.dispose();
+    deferredIngests.delete(normDir);
+  }
+  await clearBrainStatus();
+  if (runtime === "v2") setLogSink(null);
+}
 
-        // Walk first to get file count for dynamic timeout
-        let fileCount = 0;
-        try {
-          const walked = await resolveFiles(resolvedPath, args.recursive !== false);
-          fileCount = walked.files.length;
-        } catch {
-          // fallback: use default
-        }
-        timeoutMs = calculateIngestTimeout(fileCount);
-        let lastUpdate = 0;
-
-        const result = await withTimeout(
-          ingestPath(db, resolvedPath, {
-            recursive: args.recursive !== false,
-            reIndex: args.reIndex === true,
-            project: toolCtx.directory,
-            progressCallback: ({ current, total }) => {
-              const now = Date.now();
-              if (now - lastUpdate < 500 && current !== total) return; // throttle to 0.5s (but always emit final update)
-              lastUpdate = now;
-              updateStatus("busy", { text: `ingesting…`, current, total });
-            },
-          }),
-          timeoutMs,
-          `ingestPath(${resolvedPath})`,
-        );
-        const generated = result.minifiedSkipped > 0 ? `, ${result.minifiedSkipped} generated skipped` : "";
-        const msg = `🧠 Indexed ${result.filesIndexed} new, ${result.filesSkipped} skipped${generated} in ${(result.durationMs / 1000).toFixed(1)}s`;
-        toolCtx.metadata({
-          title: msg,
-          metadata: {
-            filesIndexed: result.filesIndexed,
-            filesSkipped: result.filesSkipped,
-            minifiedSkipped: result.minifiedSkipped,
-            durationMs: result.durationMs,
-          },
-        });
-        updateStatus("success", { text: msg.replace("🧠 ", ""), toast: msg.replace("🧠 ", "") });
-        return JSON.stringify(result);
-      } catch (err) {
-        if (err instanceof TimeoutError) {
-          const timeoutMsg = `🧠 Ingest timed out after ${(timeoutMs / 1000).toFixed(0)}s`;
-          toolCtx.metadata({ title: timeoutMsg });
-          updateStatus("warning", { text: timeoutMsg.replace("🧠 ", ""), toast: timeoutMsg.replace("🧠 ", "") });
-          log("warn", "ingest-timeout", timeoutMsg, { path: resolvedPath });
-          return JSON.stringify({ error: timeoutMsg, partial: true });
-        }
-        const errMsg = `🧠 Ingest error: ${String(err)}`;
-        toolCtx.metadata({ title: errMsg });
-        updateStatus("error", { text: errMsg.replace("🧠 ", ""), toast: errMsg.replace("🧠 ", "") });
-        return JSON.stringify({ error: String(err) });
-      } finally {
-        db.close();
-      }
-    },
-  });
-
-  const brain_search = tool({
-    description:
-      "Semantic/recall search across indexed docs, memories, knowledge, symbols (FTS5+vector). Use for concepts/intent questions; for exact strings, paths or symbol names use grep/glob/LSP first. Compact results show source+freshness; pass detail:'full' for metadata/score.",
-    args: {
-      query: s.string().describe("Search query"),
-      filters: s.string().optional().describe("language:ts path:src/ kind:function entity_type:problem"),
-      limit: s.number().optional().describe("Max results (default 20)"),
-      contentType: s.string().optional().describe("document|memory|knowledge|chunk|symbol|all"),
-      project: s.string().optional().describe("Project name or hash to scope search"),
-      detail: s.string().optional().describe("compact (default) or full — full adds metadata/score"),
-    },
-    execute: async (args, toolCtx) => {
-      updateStatus("busy", { text: "searching…" });
-      const db = initBrainDatabase();
-      try {
-        const results = await withTimeout(
-          withDbRetry(() => brainSearch(db, args.query, {
-            filters: args.filters,
-            limit: args.limit ?? 20,
-            contentType: (args.contentType ?? "all") as
-              | "document"
-              | "memory"
-              | "knowledge"
-              | "chunk"
-              | "symbol"
-              | "all",
-            project: (args.project as string | undefined) ?? toolCtx.directory,
-          })),
-          30_000,
-          `brainSearch(${args.query})`,
-        );
-        updateStatus("ready");
-        const detail: SearchDetail = args.detail === "full" ? "full" : "compact";
-        const formatted = formatSearchResults(results, detail);
-        return JSON.stringify({
-          results: formatted,
-          count: results.length,
-          detail,
-          ...(detail === "compact"
-            ? { hint: "Pass detail:'full' for metadata/score; brain_memory get / brain_kb_get for full content." }
-            : {}),
-        });
-      } catch (err) {
-        if (err instanceof TimeoutError) {
-          log("warn", "search-timeout", `Search timed out after 30s`, { query: args.query });
-          updateStatus("warning");
-        return JSON.stringify({ results: [], count: 0, error: "Search timed out — try a simpler query" });
-        }
-        if (String(err).includes("SQLITE_BUSY")) {
-          updateStatus("warning", { text: "Database busy — retry in a moment" });
-          return JSON.stringify({ results: [], count: 0, error: "Database is busy. Another operation (ingest) is in progress. Please retry." });
-        }
-        const errMsg = `Search failed: ${err instanceof Error ? err.message : String(err)}`;
-        log("error", "search", errMsg, { query: args.query });
-        updateStatus("error");
-        return JSON.stringify({ results: [], count: 0, error: errMsg });
-      } finally {
-        db.close();
-      }
-    },
-  });
-
-  const brain_reindex = tool({
-    description: "Rebuild vec0 vector index from chunks.",
-    args: {},
-    execute: async (_args, toolCtx) => {
-      updateStatus("busy", { text: "Rebuilding vector index…" });
-      const db = initBrainDatabase();
-      try {
-        // Sync DB operations wrapped with retry for SQLITE_BUSY resilience
-        const chunkIds = await withDbRetry(() => {
-          db.run("DROP TABLE IF EXISTS chunks_vec");
-          db.run(`
-            CREATE VIRTUAL TABLE IF NOT EXISTS chunks_vec USING vec0(
-              chunk_id TEXT PRIMARY KEY,
-              embedding FLOAT[384]
-            )
-          `);
-
-          const chunkRows = db.query<{ id: string }, []>(
-            "SELECT id FROM chunks",
-          ).all();
-          return chunkRows.map((r) => r.id);
-        });
-
-        const totalChunks = chunkIds.length;
-        let embedded = 0;
-        if (totalChunks > 0 && loadVec0(db)) {
-          embedded = await embedChunks(db, chunkIds);
-        }
-
-                updateStatus("success", { text: `Vector index rebuilt: ${embedded}/${totalChunks} chunks`, toast: `Vector index rebuilt: ${embedded}/${totalChunks} chunks` });
-        return JSON.stringify({
-          ok: true,
-          chunks: totalChunks,
-          embedded,
-          message: `Vector index rebuilt. ${embedded}/${totalChunks} chunks embedded.`,
-        });
-      } catch (e: unknown) {
-        const msg = e instanceof Error ? e.message : String(e);
-                return JSON.stringify({ ok: false, error: msg });
-      } finally {
-        db.close();
-      }
-    },
-  });
-
-  const brain_memory = tool({
-    description: "Memory CRUD for the brain — add, search, list, forget, diary, get.",
-    args: {
-      mode: s.string().describe("add|search|list|forget|diary|get"),
-      type: s.string().optional().describe("decision|pattern|fact|preference|error"),
-      title: s.string().optional(),
-      content: s.string().optional(),
-      tags: s.string().optional(),
-      project: s.string().optional(),
-      query: s.string().optional(),
-      limit: s.number().optional(),
-      offset: s.number().optional(),
-      date: s.string().optional(),
-      id: s.string().optional(),
-      crossProject: s.boolean().optional().describe("Show memories from all projects"),
-      subMode: s.string().optional().describe("For diary mode: add | get"),
-      diaryTitle: s.string().optional().describe("Diary entry title (for add)"),
-      diaryContent: s.string().optional().describe("Diary entry content (for add)"),
-      diaryDate: s.string().optional().describe("Diary date YYYY-MM-DD (defaults today)"),
-    },
-    execute: async (args, toolCtx) => {
-      const db = initBrainDatabase();
-      try {
-        switch (args.mode) {
-          case "add":
-            updateStatus("busy", { text: "Storing memory…" });
-            const addResult = await withDbRetry(() => memoryAdd(db, {
-                type: (args.type ?? "fact") as MemoryInputType,
-                title: args.title as string,
-                content: args.content as string,
-                tags: args.tags as string | undefined,
-                project: args.project as string | undefined,
-              }));
-            updateStatus("success", { text: "Memory stored", toast: "Memory stored" });
-            return JSON.stringify(addResult);
-          case "search":
-            return JSON.stringify(
-              await withDbRetry(() => memorySearch(db, {
-                query: args.query as string | undefined,
-                type: args.type as string | undefined,
-                tags: args.tags as string | undefined,
-                project: args.project as string | undefined,
-                crossProject: args.crossProject === true,
-                limit: args.limit as number | undefined,
-              })),
-            );
-          case "list":
-            return JSON.stringify(
-              await withDbRetry(() => memoryList(db, {
-                type: args.type as string | undefined,
-                project: args.project as string | undefined,
-                limit: args.limit as number | undefined,
-                offset: args.offset as number | undefined,
-              })),
-            );
-          case "forget":
-            updateStatus("busy", { text: "Removing memory…" });
-            const forgetOk = await withDbRetry(() => memoryForget(db, args.id as string));
-            updateStatus(forgetOk ? "success" : "error", { text: forgetOk ? "Memory removed" : "Memory not found", toast: forgetOk ? "Memory removed" : "Memory not found" });
-            return JSON.stringify({ ok: forgetOk });
-          case "diary": {
-            // Auto-detect: if title + content provided → add entry; otherwise → get
-            const diaryDate = (args.diaryDate as string) ?? (args.date as string) ?? new Date().toISOString().split("T")[0];
-            if (args.diaryTitle && args.diaryContent) {
-              await withDbRetry(() => diaryAdd(db, { title: args.diaryTitle as string, content: args.diaryContent as string, date: diaryDate }));
-              return JSON.stringify(await withDbRetry(() => diaryGet(db, diaryDate)));
-            }
-            if (args.title && args.content) {
-              await withDbRetry(() => diaryAdd(db, { title: args.title as string, content: args.content as string, date: diaryDate }));
-              return JSON.stringify(await withDbRetry(() => diaryGet(db, diaryDate)));
-            }
-            return JSON.stringify(await withDbRetry(() => diaryGet(db, diaryDate)));
-          }
-          case "get": {
-            const found = await withDbRetry(() => memoryGet(db, args.id as string));
-            return JSON.stringify(found ?? { error: `Memory not found: ${args.id}` });
-          }
-          default:
-            return JSON.stringify({
-              error: `Unknown memory mode: ${args.mode}`,
-              modes: "add|search|list|forget|diary|get",
-            });
-        }
-      } catch (err) {
-        if (String(err).includes("SQLITE_BUSY")) {
-          updateStatus("warning", { text: "Database busy — retry in a moment" });
-          return JSON.stringify({ error: "Database is busy. Another operation (ingest) is in progress. Please retry." });
-        }
-        const errMsg = `Memory operation failed: ${err instanceof Error ? err.message : String(err)}`;
-        log("error", "memory", errMsg, { mode: args.mode });
-        return JSON.stringify({ error: errMsg });
-      } finally {
-        db.close();
-      }
-    },
-  });
-
-  const brain_kb_get = tool({
-    description: "Get knowledge entry + occurrences + revisions by key.",
-    args: {
-      entry_key: s.string().describe("Knowledge entry key"),
-      kind: s.string().optional().describe("Entry kind"),
-    },
-    execute: async (args) => {
-      const db = initBrainDatabase();
-      try {
-        const entry = kbGet(db, args.entry_key, args.kind);
-        return JSON.stringify(entry ?? { error: `Knowledge entry not found: ${args.entry_key}` });
-      } catch (err) {
-        const errMsg = `kb_get failed: ${err instanceof Error ? err.message : String(err)}`;
-        log("error", "kb-get", errMsg, { entry_key: args.entry_key });
-        return JSON.stringify({ error: errMsg });
-      } finally {
-        db.close();
-      }
-    },
-  });
-
-  const brain_kb_add = tool({
-    description: "Add/update knowledge entry. Confidence-gated updates. New entries default to draft.",
-    args: {
-      title: s.string().describe("Entry title"),
-      entry_key: s.string().optional().describe("Auto-derived from title if omitted"),
-      kind: s.string().optional().describe("Entry kind (default: problem)"),
-      description: s.string().optional(),
-      entity_type: s.string().optional(),
-      root_cause: s.string().optional(),
-      canonical_solution: s.string().optional(),
-      tags: s.string().optional(),
-      confidence: s.number().optional(),
-      review_state: s.string().optional(),
-    },
-    execute: async (args, toolCtx) => {
-      const db = initBrainDatabase();
-      try {
-                updateStatus("busy", { text: "Saving knowledge entry…" });
-        const result = await withDbRetry(() => kbAdd(db, {
-          entry_key: (args.entry_key as string) ?? deriveEntryKey(args.title as string),
-          kind: (args.kind as string) ?? "problem",
-          title: args.title as string,
-          description: args.description as string | undefined,
-          entity_type: args.entity_type as string | undefined,
-          root_cause: args.root_cause as string | undefined,
-          canonical_solution: args.canonical_solution as string | undefined,
-          tags: args.tags as string | undefined,
-          confidence: args.confidence as number | undefined,
-          review_state: args.review_state as string | undefined,
-        } satisfies KbAddInput));
-                updateStatus("success", { text: "Knowledge entry saved", toast: "Knowledge entry saved" });
-        return JSON.stringify(result);
-      } catch (err) {
-        updateStatus("error", { text: `kb_add failed`, toast: `kb_add failed` });
-        const errMsg = `kb_add failed: ${err instanceof Error ? err.message : String(err)}`;
-        log("error", "kb-add", errMsg, { entry_key: args.entry_key ?? deriveEntryKey(args.title as string) });
-        return JSON.stringify({ error: errMsg });
-      } finally {
-        db.close();
-      }
-    },
-  });
-
-  const brain_kb_record = tool({
-    description: "Record occurrence outcome for knowledge entry. Creates bad_attempt for failed outcomes.",
-    args: {
-      entry_key: s.string().describe("Knowledge entry key"),
-      kind: s.string().describe("Entry kind"),
-      outcome: s.string().describe("fixed|failed|workaround|observed"),
-      project_ref: s.string().optional(),
-      repo_ref: s.string().optional(),
-      issue_ref: s.string().optional(),
-      commit_ref: s.string().optional(),
-      observed_symptoms: s.string().optional(),
-    },
-    execute: async (args, toolCtx) => {
-      const db = initBrainDatabase();
-      try {
-                updateStatus("busy", { text: "Recording occurrence…" });
-        const occurrence = await withDbRetry(() => kbRecord(db, {
-          entry_key: args.entry_key as string,
-          kind: args.kind as string,
-          project_ref: args.project_ref as string | undefined,
-          repo_ref: args.repo_ref as string | undefined,
-          issue_ref: args.issue_ref as string | undefined,
-          commit_ref: args.commit_ref as string | undefined,
-          observed_symptoms: args.observed_symptoms as string | undefined,
-          outcome: args.outcome as "fixed" | "failed" | "workaround" | "observed",
-        } satisfies KbRecordInput));
-                updateStatus("success", { text: "Occurrence recorded", toast: "Occurrence recorded" });
-        return JSON.stringify(occurrence);
-      } catch (err) {
-        updateStatus("error", { text: `kb_record failed`, toast: `kb_record failed` });
-        const errMsg = `kb_record failed: ${err instanceof Error ? err.message : String(err)}`;
-        log("error", "kb-record", errMsg, { entry_key: args.entry_key, kind: args.kind });
-        return JSON.stringify({ error: errMsg });
-      } finally {
-        db.close();
-      }
-    },
-  });
-
-  const brain_kb_review = tool({
-    description: "Update review-state with REGATE enforcement. Supports draft→reviewed→accepted lifecycle.",
-    args: {
-      entry_key: s.string().describe("Knowledge entry key"),
-      kind: s.string().describe("Entry kind"),
-      review_state: s.string().describe("draft|reviewed|accepted|rejected|superseded"),
-      confidence: s.number().optional(),
-    },
-    execute: async (args, toolCtx) => {
-      const db = initBrainDatabase();
-      try {
-                updateStatus("busy", { text: "Updating review…" });
-        const entry = await withDbRetry(() => kbReview(db, {
-          entry_key: args.entry_key as string,
-          kind: args.kind as string,
-          review_state: args.review_state as "draft" | "reviewed" | "accepted" | "rejected" | "superseded",
-          confidence: args.confidence as number | undefined,
-        } satisfies KbReviewInput));
-                updateStatus("success", { text: "Review updated", toast: "Review updated" });
-        return JSON.stringify(entry);
-      } catch (err) {
-        updateStatus("error", { text: `kb_review failed`, toast: `kb_review failed` });
-        const errMsg = `kb_review failed: ${err instanceof Error ? err.message : String(err)}`;
-        log("error", "kb-review", errMsg, { entry_key: args.entry_key, kind: args.kind });
-        return JSON.stringify({ error: errMsg });
-      } finally {
-        db.close();
-      }
-    },
-  });
-
-  const brain_kb_search = tool({
-    description: "FTS5 search knowledge entries. Filter by entity_type, kind, confidence_min, review_state.",
-    args: {
-      query: s.string().describe("Search query"),
-      entity_type: s.string().optional().describe("Filter by entity type"),
-      kind: s.string().optional().describe("Filter by kind"),
-      confidence_min: s.number().optional().describe("Minimum confidence (0.0-1.0)"),
-      review_state: s.string().optional().describe("draft|reviewed|accepted|rejected|superseded"),
-      limit: s.number().optional().describe("Max results (default 20)"),
-      offset: s.number().optional().describe("Result offset"),
-    },
-    execute: async (args, toolCtx) => {
-      const db = initBrainDatabase();
-      try {
-        const results = kbSearch(db, {
-          query: args.query as string,
-          entity_type: args.entity_type as string | undefined,
-          kind: args.kind as string | undefined,
-          confidence_min: args.confidence_min as number | undefined,
-          review_state: args.review_state as string | undefined,
-          limit: (args.limit as number | undefined) ?? 20,
-          offset: args.offset as number | undefined,
-        });
-        return JSON.stringify({ results, count: results.length });
-      } catch (err) {
-        const errMsg = `kb_search failed: ${err instanceof Error ? err.message : String(err)}`;
-        log("error", "kb-search", errMsg, { query: args.query });
-        updateStatus("ready");
-        return JSON.stringify({ results: [], count: 0, error: errMsg });
-      } finally {
-        db.close();
-      }
-    },
-  });
-
-  const brain_kb_stats = tool({
-    description: "Knowledge store statistics — totals, confidence distribution, review states.",
-    args: {},
-    execute: async () => {
-      const db = initBrainDatabase();
-      try {
-        const total = db
-          .query<{ c: number }, []>("SELECT COUNT(*) AS c FROM knowledge_entries")
-          .get()!;
-        const avgConfidence = db
-          .query<{ c: number | null }, []>("SELECT AVG(confidence) AS c FROM knowledge_entries")
-          .get()!;
-        const byEntityType = db
-          .query<{ entity_type: string; c: number }, []>(
-            "SELECT entity_type, COUNT(*) AS c FROM knowledge_entries GROUP BY entity_type ORDER BY c DESC",
-          )
-          .all();
-        const byReviewState = db
-          .query<{ review_state: string; c: number }, []>(
-            "SELECT review_state, COUNT(*) AS c FROM knowledge_entries GROUP BY review_state ORDER BY c DESC",
-          )
-          .all();
-
-        return JSON.stringify({
-          totalEntries: total.c,
-          avgConfidence: avgConfidence.c ?? 0,
-          byEntityType,
-          byReviewState,
-        });
-      } catch (err) {
-        const errMsg = `kb_stats failed: ${err instanceof Error ? err.message : String(err)}`;
-        log("error", "kb-stats", errMsg);
-        return JSON.stringify({ error: errMsg });
-      } finally {
-        db.close();
-      }
-    },
-  });
-
+/** Layer pipeline shared by both runtimes. */
+function createLayerPipeline() {
   const layers: Layer[] = [new RepoProfileLayer(), new TaskSliceLayer()];
-  const layerCtx = createHookContext(DEFAULT_LAYERS, layers);
+  return createHookContext(DEFAULT_LAYERS, layers);
+}
+
+// ==================================================================
+// V1 entrypoint (object `server`, OpenCode >= 1.18.29)
+// ==================================================================
+
+const _serverPlugin = async (input: PluginInput): Promise<Hooks> => {
+  const { client, project, directory } = input;
+
+  const { deferredIngest, normDir } = bootstrapBrain({
+    directory,
+    projectDirectory: project?.worktree,
+    client,
+    runtime: "v1",
+  });
+
+  // Status published via event bus — TUI subscribes to push-based updates
+
+  const layerCtx = createLayerPipeline();
 
   return {
     "experimental.chat.system.transform": async (_hookInput, output) => {
@@ -802,36 +352,162 @@ const _serverPlugin = async (input: PluginInput): Promise<Hooks> => {
         }
       }
     },
-    tool: {
-      brain_ingest,
-      brain_search,
-      brain_reindex,
-      brain_memory,
-      brain_kb_get,
-      brain_kb_add,
-      brain_kb_record,
-      brain_kb_review,
-      brain_kb_search,
-      brain_kb_stats,
-    },
+    tool: createBrainTools(),
     dispose: async () => {
-      // Cancel a still-pending timer so a reload reschedules cleanly. A run
-      // already in flight is left alone; the shared guard blocks a second.
-      if (deferredIngest && !deferredIngest.isRunning()) {
-        deferredIngest.dispose();
-        deferredIngests.delete(normDir);
-      }
-      await clearBrainStatus();
+      await disposeBrain(deferredIngest, normDir, "v1");
     },
   };
 };
 
+// ==================================================================
+// V2 entrypoint (Promise plugin API, OpenCode >= 2)
+// ==================================================================
+
+/**
+ * Extracts plain text from a V2 `SessionMessageInfo`: user/system messages
+ * carry `text`, assistant messages carry `content` parts.
+ */
+interface SessionTextMessage {
+  readonly type: string;
+  readonly text?: string;
+  readonly content?: ReadonlyArray<{ readonly type: string; readonly text?: string }>;
+}
+
+function sessionMessageText(message: SessionTextMessage): string {
+  if (typeof message.text === "string") return message.text;
+  if (Array.isArray(message.content)) {
+    return message.content
+      .map((part) => (part.type === "text" && typeof part.text === "string" ? part.text : ""))
+      .filter((text) => text.length > 0)
+      .join("\n");
+  }
+  return "";
+}
+
+const _v2Plugin = define({
+  id: PLUGIN_ID,
+  async setup(ctx) {
+    const directory = ctx.location.directory;
+    const { deferredIngest, normDir } = bootstrapBrain({
+      directory,
+      projectDirectory: ctx.location.project?.directory,
+      client: null,
+      runtime: "v2",
+    });
+
+    // ---- Tools: same names/descriptions/schemas as the V1 map ----
+    const toolMap = createBrainTools();
+    await ctx.tool.transform((editor) => {
+      const target = editor as unknown as V2ToolEditor;
+      for (const [name, definition] of Object.entries(toolMap)) {
+        target.add(toV2Registration(name, definition, { directory, worktree: directory }));
+      }
+    });
+
+    // ---- System prompt: V1 `experimental.chat.system.transform` ----
+    const layerCtx = createLayerPipeline();
+    try {
+      await ctx.session.hook("context", async (event) => {
+        setSessionId(event.sessionID);
+        event.system.push({ type: "text", text: brainSystemPrompt() });
+        const layerContents = await runLayerPipelineWithSources(layerCtx);
+        for (const lc of layerContents) {
+          if (lc.content.trim()) event.system.push({ type: "text", text: sanitizeLayerContent(lc.content) });
+        }
+      });
+    } catch (err) {
+      log("error", "hook", `context hook registration failed: ${String(err)}`);
+    }
+
+    // ---- Auto-capture: V1 `chat.message` reads the user prompt parts ----
+    try {
+      await ctx.session.hook("prompt", async (event) => {
+        setSessionId(event.sessionID);
+        const content = event.prompt.text;
+        if (!content) return;
+        // V2 has no "append a synthetic part to this request" surface, so the
+        // V1 `[Memory stored]` acknowledgement part is not injected here.
+        await onChatMessage(undefined, { role: "user", content });
+      });
+    } catch (err) {
+      log("error", "hook", `prompt hook registration failed: ${String(err)}`);
+    }
+
+    // ---- Events: V1 `event` hook ----
+    const abort = new AbortController();
+    void (async () => {
+      // Outer try: only stream/subscription failures end the loop. A handler
+      // that throws must not kill the subscription for every later event.
+      try {
+        for await (const event of ctx.event.subscribe({ signal: abort.signal })) {
+          try {
+            // Startup-complete signal for the deferred auto-ingest (#258).
+            deferredIngest?.onEvent(event.type);
+
+            if (event.type === "session.created") {
+              const sessionID = event.data.sessionID;
+              if (sessionID) setSessionId(sessionID);
+              continue;
+            }
+
+            if (event.type === "session.idle") {
+              const sessionID = event.data.sessionID;
+              let text = "";
+              try {
+                // V1 read `client.session.messages({ limit: 10 })`; V2 exposes the
+                // session context (messages) through the session domain instead.
+                const messages = await ctx.session.context({ sessionID });
+                // V1 parity: only conversational turns are auto-captured — skip
+                // system/synthetic/skill text before taking the last ten.
+                text = messages
+                  .filter((message) => message.type === "user" || message.type === "assistant")
+                  .slice(-10)
+                  .map(sessionMessageText)
+                  .filter((part) => part.length > 0)
+                  .join("\n");
+              } catch (err) {
+                log("debug", "autocapture", "Failed to fetch session messages — using event summary", { error: String(err) });
+                text = JSON.stringify(event.data ?? {});
+              }
+              if (text) {
+                await onSessionIdle(undefined, text, undefined, null, sessionID);
+              } else {
+                log("debug", "autocapture", "No session text to scan for decisions", { sessionID });
+              }
+            }
+          } catch (err) {
+            log("error", "event", `event handling failed for ${event.type}: ${String(err)}`);
+          }
+        }
+      } catch (err) {
+        if (!abort.signal.aborted) {
+          log("error", "event", `event subscription failed: ${String(err)}`);
+        }
+      }
+    })();
+
+    // ---- Cleanup: V1 `dispose` ----
+    return async () => {
+      abort.abort();
+      await disposeBrain(deferredIngest, normDir, "v2");
+    };
+  },
+});
 
 // ==================================================================
-// TUI companion — SolidJS component (see src/tui.tsx)
-
+// Dual-support default export
+//
+// - V2 (OpenCode >= 2) picks up `setup`, registers the tools through
+//   `ctx.tool.transform`, maps the hooks onto session/event domains, and uses
+//   the returned cleanup as `dispose`.
+// - V1 (OpenCode >= 1.18.29) picks up `server` and gets the unchanged V1 hooks
+//   and tool map.
 // ==================================================================
+
 export default {
-  id: "four-opencode-brain",
+  ..._v2Plugin,
   server: _serverPlugin,
 };
+
+// Named exports for tests / advanced wiring.
+export { _serverPlugin, _v2Plugin };

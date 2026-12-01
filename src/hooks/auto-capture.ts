@@ -118,7 +118,7 @@ export function scanForDecisions(
  * @param db - Optional Database instance (for testing with :memory:)
  */
 export async function onChatMessage(
-  _input: PluginInput,
+  _input: PluginInput | undefined,
   message: { role: string; content: string },
   db?: Database,
 ): Promise<boolean> {
@@ -193,10 +193,10 @@ export function scanForConsideredDecisions(
  * @param db - Optional Database instance (for testing with :memory:)
  */
 export async function onSessionIdle(
-  _input: PluginInput,
+  _input: PluginInput | undefined,
   text?: string,
   db?: Database,
-  client?: PluginInput["client"],
+  client?: PluginInput["client"] | null,
   sessionId?: string,
 ): Promise<void> {
   if (!text) return;
