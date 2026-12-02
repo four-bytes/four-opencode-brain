@@ -30,15 +30,15 @@ Expected output: `221 pass, 0 fail`
 ## Development Workflow
 
 1. **Edit code** in `src/`
-2. **Build**: `bun run build` (runs vec0 download + bundling)
+2. **Build**: `bun run build` (copies Tree-sitter WASM + bundles)
 3. **Test**: `bun test`
 4. **Commit**: following [Conventional Commits](https://www.conventionalcommits.org/)
 
 ## Build Details
 
 `bun run build` executes two steps:
-1. `bash scripts/build-vec.sh` — Downloads the prebuilt `vec0` SQLite extension from GitHub Releases (v0.1.9). Cached in `.cache/` for subsequent builds.
-2. `bun build src/four-opencode-brain.ts --outdir=dist --target=bun` — Bundles the TypeScript plugin.
+1. `bash scripts/build-vec.sh` — Copies the Tree-sitter `.wasm` grammars from `node_modules` into `dist/`. The `vec0` extension is **not** vendored: it ships with the `sqlite-vec` npm package and is resolved at runtime (platform package picked by `os`/`cpu`).
+2. `bun build src/four-opencode-brain.ts --outdir=dist --target=bun` — Bundles the TypeScript plugin (`sqlite-vec` stays external).
 
 ## Environment Variables
 
@@ -75,7 +75,7 @@ four-opencode-brain/
 
 ### "vec0 extension unavailable"
 
-The build script downloads the extension for your platform. If your platform isn't supported, the plugin falls back to SQL LIKE search (no vector search). Supported platforms: linux-x64, linux-arm64, darwin-x64, darwin-arm64.
+The extension ships with the `sqlite-vec` npm package (installed by `bun install`; platform picked by `os`/`cpu`). If the package or the platform binary is missing, or on macOS without a Homebrew `libsqlite3` (Apple's SQLite cannot load extensions), vector search is skipped and search degrades to FTS5 — nothing fails. Supported platforms: linux-x64, linux-arm64, darwin-x64, darwin-arm64, win32-x64.
 
 ### "bun: command not found"
 
@@ -84,5 +84,5 @@ Install Bun from [bun.sh](https://bun.sh). Verify with `bun --version`.
 ### Tests fail
 
 - Make sure `bun run build` completed successfully
-- Check that `dist/extensions/<platform>/vec0.so` exists
+- Check that `node_modules/sqlite-vec-<os>-<arch>/vec0.<ext>` exists (re-run `bun install` if not)
 - Run `bun test` from the repository root

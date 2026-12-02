@@ -4,20 +4,66 @@
 
 import { expect, test, describe } from "bun:test";
 import { Database } from "bun:sqlite";
+import { existsSync } from "fs";
 import { generateEmbedding, float32ToBlob, blobToFloat32, embedChunks } from "../src/ingest/embed";
-import { loadVec0, resetVec0Loaded, getVec0Error } from "../src/embed/extensionLoader";
+import {
+  loadVec0,
+  loadVec0FromPaths,
+  vec0Candidates,
+  resetVec0Loaded,
+  getVec0Error,
+} from "../src/embed/extensionLoader";
+import { ensureExtensionCapableSqlite } from "../src/embed/customSqlite";
 import { createSchema, generateId, hashContent } from "../src/schema";
+
+// macOS needs a libsqlite3 with extension loading BEFORE the first Database
+// handle exists (brain #277). No-op on linux/win32.
+ensureExtensionCapableSqlite();
 
 // ---------------------------------------------------------------------------
 // extensionLoader tests
 // ---------------------------------------------------------------------------
 
 describe("loadVec0", () => {
-  test("loads vec0 from dual-path resolution (dist/extensions/...)", () => {
-    // After build, dist/extensions/<platform>/vec0.so exists and is loadable
+  test("resolves vec0 from the installed sqlite-vec npm package", () => {
+    // Package-first: the loadable extension ships with sqlite-vec-<os>-<arch>,
+    // so a plain `bun install` is enough — no locally built binary required.
+    const candidates = vec0Candidates();
+    expect(candidates.length).toBeGreaterThan(0);
+
+    const fromPackage = candidates[0];
+    expect(fromPackage).toContain("sqlite-vec");
+    expect(fromPackage).toContain("node_modules");
+    expect(existsSync(fromPackage)).toBe(true);
+
     const db = new Database(":memory:");
     resetVec0Loaded();
     expect(loadVec0(db)).toBe(true);
+    expect(getVec0Error()).toBeNull();
+    db.close();
+  });
+
+  test("missing extension returns false without throwing", () => {
+    const db = new Database(":memory:");
+    resetVec0Loaded();
+
+    let result: boolean | undefined;
+    expect(() => {
+      result = loadVec0FromPaths(db, ["/nonexistent/vec0.so", "/also/missing/vec0.dylib"]);
+    }).not.toThrow();
+
+    expect(result).toBe(false);
+    expect(loadVec0FromPaths(db, [])).toBe(false);
+    expect(getVec0Error()).toContain("Extension not found");
+    db.close();
+  });
+
+  test("loadVec0 never throws on an unresolvable extension", () => {
+    const db = new Database(":memory:");
+    resetVec0Loaded();
+    // Fresh handle + empty path list is the worst case the loader can see;
+    // it must report failure, not propagate it.
+    expect(loadVec0FromPaths(db, ["/definitely/not/here/vec0.so"])).toBe(false);
     db.close();
   });
 
@@ -31,6 +77,15 @@ describe("loadVec0", () => {
     // getVec0Error returns null after successful load
     expect(getVec0Error()).toBeNull();
     db.close();
+  });
+});
+
+describe("ensureExtensionCapableSqlite", () => {
+  test("is a no-op on non-macOS platforms", () => {
+    if (process.platform === "darwin") return; // macOS takes the real path
+    expect(ensureExtensionCapableSqlite()).toBe(false);
+    // Idempotent: repeated calls stay false and never throw
+    expect(ensureExtensionCapableSqlite()).toBe(false);
   });
 });
 

@@ -9,7 +9,12 @@ rmSync("dist", { recursive: true, force: true });
 
 // 2. Server build: Bun bundler on clean dist (FIRST — no stale artifacts).
 // `define` inlines the package.json version so the server never reads it at runtime.
-const externals: string[] = [];
+const externals: string[] = [
+  // vec0 comes from the npm package, resolved at runtime from the plugin
+  // directory — never inline it into the bundle (brain #276).
+  "sqlite-vec",
+  "sqlite-vec-*",
+];
 if (process.env.BRAIN_EMBED_ENABLE === "true" || process.env.BRAIN_EMBED_ENABLE === "1") {
   externals.push("@node-llama-cpp/*");
 }
@@ -27,7 +32,7 @@ if (!server.success) {
   process.exit(1);
 }
 
-// 3. Extract vec0 extension + Tree-sitter WASM (adds to dist/extensions/)
+// 3. Copy Tree-sitter WASM assets (adds to dist/)
 await Bun.$`bash scripts/build-vec.sh`;
 
 // 4. TUI build: tsc strips types, preserves JSX → four-opencode-brain-tui.*
@@ -62,4 +67,4 @@ for (const f of ["dist/four-opencode-brain-tui.jsx", "dist/four-opencode-brain-t
     console.log(`  ${f.padEnd(46)} ${(size / 1024).toFixed(2)} KB`);
   }
 }
-console.log(`\n✅ Built (Bun server → vec0 → tsc TUI)`);
+console.log(`\n✅ Built (Bun server → WASM → tsc TUI)`);

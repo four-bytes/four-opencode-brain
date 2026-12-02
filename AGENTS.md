@@ -21,8 +21,8 @@ For local dev guidance, see `AGENTS.local.md` (gitignored, machine-specific).
 - `src/hooks/` — Unified system prompt + auto-capture triggers
 
 ## Embedding Pipeline
-- Vec0 extension: v0.1.9, downloaded from GitHub Releases, cached in `.cache/`
-- Priority: bundled prebuilt binary (`dist/extensions/<platform>/vec0.so`)
+- Vec0 extension: v0.1.9, from the `sqlite-vec` npm package (platform package by os/cpu)
+- Priority: npm package path (`node_modules/sqlite-vec-<os>-<arch>/vec0.<ext>`)
 - Embedding model: placeholder (hash-based pseudo-embedding, 384-dim)
 - Real embedding model → follow-up wave
 

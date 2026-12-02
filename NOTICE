@@ -2,8 +2,7 @@ four-opencode-brain
 Copyright 2025-2026 Four Bytes
 
 This product includes the third-party software listed below. Versions are the
-ones resolved in bun.lock (and, for sqlite-vec, the release pinned in
-scripts/build-vec.sh). License identifiers are taken from each package's own
+ones resolved in bun.lock. License identifiers are taken from each package's own
 package.json where it declares one. Where a package ships no LICENSE file, the
 terms were taken from the matching upstream source repository and that
 repository is named in the entry.
@@ -79,21 +78,22 @@ License: MIT (Copyright (c) 2017 Maxim Sokolov)
 https://github.com/tree-sitter/tree-sitter-rust
 Used for: Rust grammar.
 
-sqlite-vec 0.1.9 — dist/extensions/<platform>/vec0.so (vec0.dylib on macOS)
-License: MIT OR Apache-2.0 (dual-licensed; Copyright (c) 2024 Alex Garcia)
-https://github.com/asg017/sqlite-vec
-Used for: the vec0 loadable extension that provides vector search.
-Prebuilt release binary, fetched by scripts/build-vec.sh.
-Only the binary is redistributed: the release tarball contains vec0.so and no
-license file. Both license texts (MIT and Apache-2.0) are carried by the
-upstream repository named above.
-
 ===============================================================================
 Runtime dependencies (installed from package.json, not part of the bundle)
 ===============================================================================
 
 These packages are resolved at runtime instead of being inlined; they remain
 under their own licenses.
+
+sqlite-vec 0.1.9 (plus its platform package, e.g. sqlite-vec-linux-x64 0.1.9)
+License: MIT OR Apache-2.0 (dual-licensed; Copyright (c) 2024 Alex Garcia)
+https://github.com/asg017/sqlite-vec
+Used for: the vec0 loadable extension that provides vector search.
+The prebuilt vec0 binary ships with the platform package selected by os/cpu
+(linux-x64, linux-arm64, darwin-x64, darwin-arm64, win32-x64); it is resolved
+at runtime from node_modules and is not redistributed inside dist/.
+These packages ship no LICENSE file. Both license texts (MIT and Apache-2.0)
+are carried by the upstream repository named above.
 
 node-llama-cpp 3.18.1
 License: MIT (Copyright (c) 2023 Gilad S.)
@@ -194,8 +194,9 @@ Copyright lines:
 
   sqlite-vec 0.1.9 (MIT option of its MIT OR Apache-2.0 dual license)
     Copyright (c) 2024 Alex Garcia
-    Source: upstream repository LICENSE-MIT. The redistributed artifact is the
-    prebuilt vec0 binary only, which carries no license file.
+    Source: upstream repository LICENSE-MIT. The resolved artifact is the
+    prebuilt vec0 binary from the platform package (sqlite-vec-<os>-<arch>),
+    which carries no license file.
 
 ===============================================================================
 Apache License 2.0

@@ -1,5 +1,20 @@
 # Changelog
 
+## v1.11.0 (2026-12-02)
+
+### Changed
+
+- The vec0 extension now ships with the `sqlite-vec` npm package instead of a vendored binary. `sqlite-vec` is a normal dependency, its platform package (`sqlite-vec-<os>-<arch>`, os/cpu selected) is resolved at runtime, and `Bun.build` keeps it `external` so nothing is inlined. `src/embed/extensionLoader.ts` resolves the package path first and keeps the old three-path `dist/extensions/...` filesystem loop as the fallback, so a clone-and-build still works; `loadVec0(db)` still never throws (false + `getVec0Error()`), with the per-handle `WeakSet` and `anyLoaded` flag unchanged (#276).
+- `scripts/build-vec.sh` no longer downloads or extracts vec0 (no GitHub release URL, no platform matrix, no tarball cache) and is now WASM-only: it copies the Tree-sitter grammars into `dist/`. Filename kept, header renamed accordingly.
+
+### Fixed
+
+- vec0 now loads on macOS (#277). Bun links Apple's SQLite there, where extension loading is disabled; `openDatabase()` calls the new `ensureExtensionCapableSqlite()` (`src/embed/customSqlite.ts`) before the first `new Database()`, which tries `Database.setCustomSQLite()` against the Homebrew arm64/x64 dylibs and `/usr/lib/libsqlite3.dylib`. Idempotent, no-op on linux/win32; when no candidate exists or the call fails it logs `vec0 unavailable on macOS: no libsqlite3 with extension loading` and the existing FTS fallback applies.
+
+### Tests
+
+- `test/embed.test.ts` loads vec0 from the installed npm package (asserting the package path is candidate #1), and covers the graceful path: a missing/unresolvable extension returns `false` without throwing. The macOS shim is asserted to be a no-op off Darwin.
+
 ## v1.10.1 (2026-12-02)
 
 ### Fixed
