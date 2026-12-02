@@ -13,7 +13,7 @@ import {
   resetVec0Loaded,
   getVec0Error,
 } from "../src/embed/extensionLoader";
-import { ensureExtensionCapableSqlite } from "../src/embed/customSqlite";
+import { ensureExtensionCapableSqlite, MACOS_SQLITE_CANDIDATES } from "../src/embed/customSqlite";
 import { createSchema, generateId, hashContent } from "../src/schema";
 
 // macOS needs a libsqlite3 with extension loading BEFORE the first Database
@@ -81,6 +81,17 @@ describe("loadVec0", () => {
 });
 
 describe("ensureExtensionCapableSqlite", () => {
+  test("macOS candidates are Homebrew-only — never Apple's system dylib", () => {
+    // /usr/lib/libsqlite3.dylib is built with SQLITE_OMIT_LOAD_EXTENSION, but
+    // setCustomSQLite() accepts it and returns true: a false success that
+    // hides the degradation path. Platform-independent check (runs on linux).
+    expect(MACOS_SQLITE_CANDIDATES).not.toContain("/usr/lib/libsqlite3.dylib");
+    expect(MACOS_SQLITE_CANDIDATES).toEqual([
+      "/opt/homebrew/opt/sqlite/lib/libsqlite3.dylib",
+      "/usr/local/opt/sqlite/lib/libsqlite3.dylib",
+    ]);
+  });
+
   test("is a no-op on non-macOS platforms", () => {
     if (process.platform === "darwin") return; // macOS takes the real path
     expect(ensureExtensionCapableSqlite()).toBe(false);

@@ -9,11 +9,15 @@
 
 ### Fixed
 
-- vec0 now loads on macOS (#277). Bun links Apple's SQLite there, where extension loading is disabled; `openDatabase()` calls the new `ensureExtensionCapableSqlite()` (`src/embed/customSqlite.ts`) before the first `new Database()`, which tries `Database.setCustomSQLite()` against the Homebrew arm64/x64 dylibs and `/usr/lib/libsqlite3.dylib`. Idempotent, no-op on linux/win32; when no candidate exists or the call fails it logs `vec0 unavailable on macOS: no libsqlite3 with extension loading` and the existing FTS fallback applies.
+- vec0 now loads on macOS (#277). Bun links Apple's SQLite there, where extension loading is disabled; `openDatabase()` calls the new `ensureExtensionCapableSqlite()` (`src/embed/customSqlite.ts`) before the first `new Database()`, which tries `Database.setCustomSQLite()` against the Homebrew arm64/x64 dylibs. `/usr/lib/libsqlite3.dylib` is deliberately excluded: Apple's build uses `SQLITE_OMIT_LOAD_EXTENSION`, yet `setCustomSQLite()` accepts it and returns true, which would fake success while `loadExtension` still fails. Idempotent, no-op on linux/win32; when no candidate exists or the call fails it logs `vec0 unavailable on macOS: no libsqlite3 with extension loading` and the existing FTS fallback applies.
+
+### Known gaps
+
+- **The macOS path is implemented but untested.** There is no macOS machine and no macOS CI runner for this project (CI is `ubuntu-latest` only), so candidate resolution is best-effort and the Darwin branch has never executed in a test. If it fails on a given Mac, search degrades to FTS5 as described above. Do not read this entry as verified macOS support.
 
 ### Tests
 
-- `test/embed.test.ts` loads vec0 from the installed npm package (asserting the package path is candidate #1), and covers the graceful path: a missing/unresolvable extension returns `false` without throwing. The macOS shim is asserted to be a no-op off Darwin.
+- `test/embed.test.ts` loads vec0 from the installed npm package (asserting the package path is candidate #1), and covers the graceful path: a missing/unresolvable extension returns `false` without throwing. The macOS shim is asserted to be a no-op off Darwin, and the candidate list is asserted to be Homebrew-only (a plain array check that runs on any platform). That is the limit of the macOS coverage: the Darwin branch itself never executes in these tests.
 
 ## v1.10.1 (2026-12-02)
 

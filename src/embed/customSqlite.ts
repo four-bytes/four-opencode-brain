@@ -11,6 +11,9 @@
 // place where the first handle is created. Everywhere else (linux, win32) it is
 // a cheap no-op. Failure is never fatal: vec0 simply stays unavailable and the
 // existing FTS fallback takes over.
+//
+// Untested on Darwin: this project has no macOS machine and no macOS CI runner,
+// so the candidate resolution below is best-effort by construction.
 // ---------------------------------------------------------------------------
 
 import { existsSync } from "fs";
@@ -18,13 +21,18 @@ import { Database } from "bun:sqlite";
 import { log } from "../logger";
 
 /**
- * Ordered candidates for a libsqlite3 with extension loading enabled.
- * Homebrew arm64 first, then Homebrew x64, then the system library.
+ * Ordered candidates for a libsqlite3 with extension loading enabled:
+ * Homebrew arm64 first, then Homebrew x64.
+ *
+ * `/usr/lib/libsqlite3.dylib` is deliberately NOT a candidate. Apple builds
+ * its system SQLite with `SQLITE_OMIT_LOAD_EXTENSION`, yet
+ * `Database.setCustomSQLite()` still accepts that path and returns true. The
+ * state machine would then report success while `loadExtension` keeps failing,
+ * so the intended "no suitable libsqlite3 → warn + degrade" path never fires.
  */
 export const MACOS_SQLITE_CANDIDATES: readonly string[] = [
   "/opt/homebrew/opt/sqlite/lib/libsqlite3.dylib",
   "/usr/local/opt/sqlite/lib/libsqlite3.dylib",
-  "/usr/lib/libsqlite3.dylib",
 ];
 
 type State = "pending" | "ok" | "unavailable";

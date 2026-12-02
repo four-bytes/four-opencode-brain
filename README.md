@@ -95,6 +95,12 @@ After installation, the brain auto-ingests your project on startup (git repos on
   libsqlite3 when present. If vec0 cannot be loaded (unsupported platform,
   missing package, macOS without Homebrew SQLite), hybrid search degrades to
   FTS5-only — nothing fails.
+- **Only Linux is verified.** CI runs `ubuntu-latest` and that is the only
+  platform these tests execute on. The macOS dylib switch is implemented but
+  **untested** — there is no macOS machine and no macOS CI runner behind this
+  project, so the candidate resolution is best-effort. If it does not resolve on
+  a given Mac, search falls back to FTS5 and nothing breaks, but no verified
+  macOS support is claimed.
 
 ## Architecture
 

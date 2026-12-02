@@ -75,7 +75,9 @@ four-opencode-brain/
 
 ### "vec0 extension unavailable"
 
-The extension ships with the `sqlite-vec` npm package (installed by `bun install`; platform picked by `os`/`cpu`). If the package or the platform binary is missing, or on macOS without a Homebrew `libsqlite3` (Apple's SQLite cannot load extensions), vector search is skipped and search degrades to FTS5 — nothing fails. Supported platforms: linux-x64, linux-arm64, darwin-x64, darwin-arm64, win32-x64.
+The extension ships with the `sqlite-vec` npm package (installed by `bun install`; platform picked by `os`/`cpu`). If the package or the platform binary is missing, or on macOS without a Homebrew `libsqlite3` (Apple's SQLite cannot load extensions), vector search is skipped and search degrades to FTS5 — nothing fails. Shipped platform packages: linux-x64, linux-arm64, darwin-x64, darwin-arm64, win32-x64.
+
+> **macOS is untested.** The dylib switch (`src/embed/customSqlite.ts`) is implemented but has never run in CI or in a test: this project has no macOS machine and no macOS CI runner. Upstream CI is `ubuntu-latest` only, so treat the Darwin path as best-effort — and do not treat the platform package list above as verified macOS support. If it does not work on your Mac, search still falls back to FTS5.
 
 ### "bun: command not found"
 
