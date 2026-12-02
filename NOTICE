@@ -1,0 +1,219 @@
+four-opencode-brain
+Copyright 2025-2026 Four Bytes
+
+This product includes the third-party software listed below. Versions are the
+ones resolved in bun.lock (and, for sqlite-vec, the release pinned in
+scripts/build-vec.sh). License identifiers are taken from each package's own
+package.json where it declares one. Where a package ships no LICENSE file, the
+terms were taken from the matching upstream source repository and that
+repository is named in the entry.
+
+===============================================================================
+Bundled into dist/four-opencode-brain.js
+===============================================================================
+
+@opencode-ai/plugin 1.16.2
+License: MIT (Copyright (c) 2025 opencode)
+https://github.com/anomalyco/opencode
+Used for: plugin, tool and hook type definitions and helpers.
+The npm package ships no LICENSE file; the copyright line above is taken from
+the upstream repository LICENSE (see "MIT License" below).
+
+@opencode/plugin 2.4.3
+License: MIT (Copyright (c) 2025 opencode)
+https://github.com/anomalyco/opencode
+Used for: the promise-based plugin definition helper (dist/promise/plugin).
+The npm package ships no LICENSE file; the copyright line above is taken from
+the upstream repository LICENSE (see "MIT License" below).
+
+@four-bytes/opencode-plugin-lib 0.13.0
+License: Apache License, Version 2.0 (same terms as this project)
+https://github.com/four-bytes/four-opencode-plugin-lib
+Used for: shared plugin utilities, status bridge and toast helpers.
+Also imported by dist/four-opencode-brain-tui.jsx through
+@four-bytes/opencode-plugin-lib/tui and .../tui-components.
+
+zod 4.1.8
+License: MIT (Copyright (c) 2025 Colin McDonnell)
+https://github.com/colinhacks/zod
+Used for: schema validation; transitive dependency of @opencode-ai/plugin.
+
+web-tree-sitter 0.26.9
+License: MIT (Copyright (c) 2018 Max Brunsfeld)
+https://github.com/tree-sitter/tree-sitter
+Used for: the parser API (src/ingest/symbolExtractor.ts). Both forms ship: its
+JavaScript is inlined into this bundle, and its WebAssembly runtime ships as
+dist/web-tree-sitter.wasm (see the next section).
+
+===============================================================================
+Shipped as assets in dist/
+===============================================================================
+
+web-tree-sitter 0.26.9 — dist/web-tree-sitter.wasm
+License: MIT (Copyright (c) 2018 Max Brunsfeld)
+https://github.com/tree-sitter/tree-sitter
+Used for: the WebAssembly Tree-sitter runtime that parses source files.
+WASM asset only; the JavaScript half of this package is inlined into the
+bundle (see above).
+
+tree-sitter-javascript 0.25.0 — dist/tree-sitter-javascript.wasm
+License: MIT (Copyright (c) 2014 Max Brunsfeld)
+https://github.com/tree-sitter/tree-sitter-javascript
+Used for: JavaScript and JSX grammar.
+
+tree-sitter-typescript 0.23.2 — dist/tree-sitter-typescript.wasm,
+dist/tree-sitter-tsx.wasm
+License: MIT (Copyright (c) 2017 Max Brunsfeld)
+https://github.com/tree-sitter/tree-sitter-typescript
+Used for: TypeScript and TSX grammars.
+
+tree-sitter-php 0.24.2 — dist/tree-sitter-php.wasm
+License: MIT
+Copyright (c) 2017 Josh Vera, GitHub
+Copyright (c) 2019 Max Brunsfeld, Amaan Qureshi, Christian Frøystad, Caleb White
+https://github.com/tree-sitter/tree-sitter-php
+Used for: PHP grammar.
+
+tree-sitter-rust 0.24.0 — dist/tree-sitter-rust.wasm
+License: MIT (Copyright (c) 2017 Maxim Sokolov)
+https://github.com/tree-sitter/tree-sitter-rust
+Used for: Rust grammar.
+
+sqlite-vec 0.1.9 — dist/extensions/<platform>/vec0.so (vec0.dylib on macOS)
+License: MIT OR Apache-2.0 (dual-licensed; Copyright (c) 2024 Alex Garcia)
+https://github.com/asg017/sqlite-vec
+Used for: the vec0 loadable extension that provides vector search.
+Prebuilt release binary, fetched by scripts/build-vec.sh.
+Only the binary is redistributed: the release tarball contains vec0.so and no
+license file. Both license texts (MIT and Apache-2.0) are carried by the
+upstream repository named above.
+
+===============================================================================
+Runtime dependencies (installed from package.json, not part of the bundle)
+===============================================================================
+
+These packages are resolved at runtime instead of being inlined; they remain
+under their own licenses.
+
+node-llama-cpp 3.18.1
+License: MIT (Copyright (c) 2023 Gilad S.)
+https://github.com/withcatai/node-llama-cpp
+Used for: local GGUF embedding inference.
+
+solid-js 1.9.13
+License: MIT (Copyright (c) 2016-2025 Ryan Carniato)
+https://github.com/solidjs/solid
+Used for: reactive runtime of the TUI components.
+
+@opentui/core 0.4.5 / @opentui/solid 0.4.5
+License: MIT (Copyright (c) 2025 opentui)
+https://github.com/anomalyco/opentui
+Used for: terminal renderer and JSX runtime of the TUI components.
+
+===============================================================================
+MIT License
+===============================================================================
+
+The following components are redistributed under the MIT License. One copy of
+the license text follows; each component's own copyright line(s) are listed
+after it, together with where the line was verified.
+
+MIT License
+
+Copyright (c) the respective copyright holders listed below
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+Copyright lines:
+
+  @opencode-ai/plugin 1.16.2
+    Copyright (c) 2025 opencode
+    Source: upstream repository LICENSE (github.com/anomalyco/opencode). The
+    npm package ships no LICENSE file — verified against its tarball and its
+    installed directory, which contain only package.json and dist/.
+
+  @opencode/plugin 2.4.3
+    Copyright (c) 2025 opencode
+    Source: upstream repository LICENSE (github.com/anomalyco/opencode). The
+    npm package ships no LICENSE file.
+
+  zod 4.1.8
+    Copyright (c) 2025 Colin McDonnell
+    Source: node_modules/zod/LICENSE.
+
+  web-tree-sitter 0.26.9
+    Copyright (c) 2018 Max Brunsfeld
+    Source: node_modules/web-tree-sitter/LICENSE.
+
+  tree-sitter-javascript 0.25.0
+    Copyright (c) 2014 Max Brunsfeld
+    Source: node_modules/tree-sitter-javascript/LICENSE.
+
+  tree-sitter-typescript 0.23.2
+    Copyright (c) 2017 Max Brunsfeld
+    Source: node_modules/tree-sitter-typescript/LICENSE.
+
+  tree-sitter-php 0.24.2
+    Copyright (c) 2017 Josh Vera, GitHub
+    Copyright (c) 2019 Max Brunsfeld, Amaan Qureshi, Christian Frøystad,
+      Caleb White
+    Source: node_modules/tree-sitter-php/LICENSE.
+
+  tree-sitter-rust 0.24.0
+    Copyright (c) 2017 Maxim Sokolov
+    Source: node_modules/tree-sitter-rust/LICENSE.
+
+  node-llama-cpp 3.18.1
+    Copyright (c) 2023 Gilad S.
+    Source: node_modules/node-llama-cpp/LICENSE.
+
+  solid-js 1.9.13
+    Copyright (c) 2016-2025 Ryan Carniato
+    Source: node_modules/solid-js/LICENSE.
+
+  @opentui/core 0.4.5, @opentui/solid 0.4.5
+    Copyright (c) 2025 opentui
+    Source: node_modules/@opentui/core/LICENSE and
+    node_modules/@opentui/solid/LICENSE.
+
+  sqlite-vec 0.1.9 (MIT option of its MIT OR Apache-2.0 dual license)
+    Copyright (c) 2024 Alex Garcia
+    Source: upstream repository LICENSE-MIT. The redistributed artifact is the
+    prebuilt vec0 binary only, which carries no license file.
+
+===============================================================================
+Apache License 2.0
+===============================================================================
+
+@four-bytes/opencode-plugin-lib 0.13.0
+
+The package ships its own LICENSE file containing the Apache License, Version
+2.0 (node_modules/@four-bytes/opencode-plugin-lib/LICENSE), which is the
+authoritative copy for this component and is therefore not duplicated here.
+Note that the "APPENDIX: How to apply the Apache License to your work" section
+of that file is still the unfilled template — the placeholder line
+"Copyright [yyyy] [name of copyright owner]" was never replaced with the actual
+holder.
+
+===============================================================================
+
+Where a package ships its own LICENSE file, that file is the authoritative copy
+and is referenced above. Where it does not, the license text lives in the
+upstream source repository, which is named in the entry.
+
