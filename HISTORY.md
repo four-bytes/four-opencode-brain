@@ -4,7 +4,7 @@
 
 ### Changed
 
-- The vec0 extension now ships with the `sqlite-vec` npm package instead of a vendored binary. `sqlite-vec` is a normal dependency, its platform package (`sqlite-vec-<os>-<arch>`, os/cpu selected) is resolved at runtime, and `Bun.build` keeps it `external` so nothing is inlined. `src/embed/extensionLoader.ts` resolves the package path first and keeps the old three-path `dist/extensions/...` filesystem loop as the fallback, so a clone-and-build still works; `loadVec0(db)` still never throws (false + `getVec0Error()`), with the per-handle `WeakSet` and `anyLoaded` flag unchanged (#276).
+- The vec0 extension now ships with the `sqlite-vec` npm package instead of a vendored binary. `sqlite-vec` is a normal dependency, its platform package (`sqlite-vec-<os>-<arch>`, os/cpu selected) is resolved at runtime, and `Bun.build` keeps it `external` so nothing is inlined. `src/embed/extensionLoader.ts` resolves the package path first and keeps the old three-path `dist/extensions/...` filesystem loop as the fallback, so a clone-and-build still works; `loadVec0(db)` still never throws (false + `getVec0Error()`), with the per-handle `WeakSet` and `anyLoaded` flag unchanged (#276). An existing-but-unloadable candidate (corrupt file, wrong ABI) no longer stops resolution: every existing candidate is tried in order, and `getVec0Error()` records only the last attempt's error.
 - `scripts/build-vec.sh` no longer downloads or extracts vec0 (no GitHub release URL, no platform matrix, no tarball cache) and is now WASM-only: it copies the Tree-sitter grammars into `dist/`. Filename kept, header renamed accordingly.
 
 ### Fixed

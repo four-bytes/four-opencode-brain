@@ -75,9 +75,14 @@ four-opencode-brain/
 
 ### "vec0 extension unavailable"
 
-The extension ships with the `sqlite-vec` npm package (installed by `bun install`; platform picked by `os`/`cpu`). If the package or the platform binary is missing, or on macOS without a Homebrew `libsqlite3` (Apple's SQLite cannot load extensions), vector search is skipped and search degrades to FTS5 — nothing fails. Shipped platform packages: linux-x64, linux-arm64, darwin-x64, darwin-arm64, win32-x64.
+The extension ships with the `sqlite-vec` npm package (installed by `bun install`; platform picked by `os`/`cpu`). If the package or the platform binary is missing, or on macOS without a Homebrew `libsqlite3` (Apple's SQLite cannot load extensions), vector search is skipped: `loadVec0()` returns `false` without throwing and search degrades to **non-vector search** — nothing fails. Two degraded paths remain, both working:
 
-> **macOS is untested.** The dylib switch (`src/embed/customSqlite.ts`) is implemented but has never run in CI or in a test: this project has no macOS machine and no macOS CI runner. Upstream CI is `ubuntu-latest` only, so treat the Darwin path as best-effort — and do not treat the platform package list above as verified macOS support. If it does not work on your Mac, search still falls back to FTS5.
+- **FTS index:** keyword search still runs against the FTS5 table.
+- **Chunk search:** `src/search/unified.ts` falls back to a SQL `LIKE` scan over the `chunks` table.
+
+Shipped platform packages: linux-x64, linux-arm64, darwin-x64, darwin-arm64, win32-x64.
+
+> **macOS is untested.** The dylib switch (`src/embed/customSqlite.ts`) is implemented but has never run in CI or in a test: this project has no macOS machine and no macOS CI runner. Upstream CI is `ubuntu-latest` only, so treat the Darwin path as best-effort — and do not treat the platform package list above as verified macOS support. If it does not work on your Mac, search still falls back to non-vector search (FTS5 plus the SQL `LIKE` chunk fallback).
 
 ### "bun: command not found"
 
@@ -86,5 +91,8 @@ Install Bun from [bun.sh](https://bun.sh). Verify with `bun --version`.
 ### Tests fail
 
 - Make sure `bun run build` completed successfully
-- Check that `node_modules/sqlite-vec-<os>-<arch>/vec0.<ext>` exists (re-run `bun install` if not)
+- Check that the platform package's binary exists (re-run `bun install` if not):
+  - Linux: `node_modules/sqlite-vec-linux-<arch>/vec0.so` (`-x64` or `-arm64`)
+  - macOS: `node_modules/sqlite-vec-darwin-<arch>/vec0.dylib`
+  - Windows: `node_modules/sqlite-vec-windows-x64/vec0.dll` — note that the package name uses `windows`, while `process.platform` reports `win32`; `src/embed/extensionLoader.ts` maps `win32 → windows`, so `sqlite-vec-win32-x64/` does not exist
 - Run `bun test` from the repository root

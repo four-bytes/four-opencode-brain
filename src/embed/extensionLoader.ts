@@ -10,7 +10,7 @@
 //
 // Contract: loadVec0(db) never throws. It returns false and records
 // getVec0Error() when no extension could be loaded; callers then degrade to
-// FTS-only search.
+// non-vector search (FTS5 plus the SQL LIKE chunk fallback in search/unified.ts).
 // ---------------------------------------------------------------------------
 
 import { join } from "path";
@@ -106,8 +106,15 @@ let anyLoaded = false;
 const INIT_FN = "sqlite3_vec_init";
 
 /**
- * Try to load vec0 from an explicit list of paths (first existing wins).
- * Never throws; on failure returns false and sets getVec0Error().
+ * Try to load vec0 from an explicit list of paths, trying every existing
+ * candidate in order until one loads.
+ *
+ * Falling through matters: a candidate can exist yet be unloadable (corrupt
+ * file, wrong architecture, stale ABI). The first existing path winning would
+ * then mask a valid fallback further down the list.
+ *
+ * Never throws; on failure returns false and sets getVec0Error() to the last
+ * attempt's error. A successful load clears it.
  * Exported so the graceful degradation path can be exercised in tests.
  */
 export function loadVec0FromPaths(
@@ -117,22 +124,27 @@ export function loadVec0FromPaths(
 ): boolean {
   if (loadedHandles.has(db)) return true;
 
-  const existing = paths.find((p) => p.length > 0 && existsSync(p));
-  if (!existing) {
+  const existing = paths.filter((p) => p.length > 0 && existsSync(p));
+  if (existing.length === 0) {
     lastError = `Extension not found (tried: ${paths.join(", ") || "no candidates"})`;
     return false;
   }
 
-  try {
-    db.loadExtension(existing, initFn);
-    loadedHandles.add(db);
-    anyLoaded = true;
-    lastError = null;
-    return true;
-  } catch (err: unknown) {
-    lastError = `Failed to load vec0 extension: ${err instanceof Error ? err.message : String(err)}`;
-    return false;
+  let failure: string | null = null;
+  for (const candidate of existing) {
+    try {
+      db.loadExtension(candidate, initFn);
+      loadedHandles.add(db);
+      anyLoaded = true;
+      lastError = null;
+      return true;
+    } catch (err: unknown) {
+      failure = `Failed to load vec0 extension (${candidate}): ${err instanceof Error ? err.message : String(err)}`;
+    }
   }
+
+  lastError = failure;
+  return false;
 }
 
 /**

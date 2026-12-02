@@ -94,7 +94,7 @@ After installation, the brain auto-ingests your project on startup (git repos on
   with extension loading disabled, so the plugin switches to Homebrew's
   libsqlite3 when present. If vec0 cannot be loaded (unsupported platform,
   missing package, macOS without Homebrew SQLite), hybrid search degrades to
-  FTS5-only — nothing fails.
+  non-vector search (FTS5 plus a SQL LIKE chunk fallback) — nothing fails.
 - **Only Linux is verified.** CI runs `ubuntu-latest` and that is the only
   platform these tests execute on. The macOS dylib switch is implemented but
   **untested** — there is no macOS machine and no macOS CI runner behind this

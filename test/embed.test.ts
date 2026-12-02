@@ -4,7 +4,9 @@
 
 import { expect, test, describe } from "bun:test";
 import { Database } from "bun:sqlite";
-import { existsSync } from "fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
+import { join } from "path";
 import { generateEmbedding, float32ToBlob, blobToFloat32, embedChunks } from "../src/ingest/embed";
 import {
   loadVec0,
@@ -65,6 +67,51 @@ describe("loadVec0", () => {
     // it must report failure, not propagate it.
     expect(loadVec0FromPaths(db, ["/definitely/not/here/vec0.so"])).toBe(false);
     db.close();
+  });
+
+  test("falls through an existing-but-unloadable candidate to a loadable one", () => {
+    // An existing candidate that cannot be loaded must not mask a valid one
+    // further down the list. A corrupt file is the cheapest portable stand-in
+    // for the wrong-architecture / stale-ABI case.
+    const dir = mkdtempSync(join(tmpdir(), "vec0-corrupt-"));
+    const corrupt = join(dir, "vec0-corrupt.so");
+    writeFileSync(corrupt, "not a shared library");
+
+    const db = new Database(":memory:");
+    resetVec0Loaded();
+    try {
+      const real = vec0Candidates()[0];
+      expect(existsSync(real)).toBe(true);
+
+      // Corrupt first, real second: resolution survives the first failure...
+      expect(loadVec0FromPaths(db, [corrupt, real])).toBe(true);
+      // ...and success clears the error rather than leaving the failure behind.
+      expect(getVec0Error()).toBeNull();
+    } finally {
+      db.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("reports only the last candidate's error when every candidate fails", () => {
+    const dir = mkdtempSync(join(tmpdir(), "vec0-corrupt-"));
+    const first = join(dir, "vec0-first.so");
+    const second = join(dir, "vec0-second.so");
+    writeFileSync(first, "not a shared library");
+    writeFileSync(second, "also not a shared library");
+
+    const db = new Database(":memory:");
+    resetVec0Loaded();
+    try {
+      expect(loadVec0FromPaths(db, [first, second])).toBe(false);
+      const err = getVec0Error();
+      expect(err).toContain("Failed to load vec0 extension");
+      expect(err).toContain(second);
+      expect(err).not.toContain(first);
+    } finally {
+      db.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test("loaded flag prevents redundant loadExtension calls", () => {
