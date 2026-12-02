@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.12.3 (2026-12-02)
+
+### Security
+
+- The `solid-js` dependency range is now bounded below: `>=1.9.0` → `^1.9.13` (#287). The open range intersected the vulnerable `<1.9.4` window of GHSA-3qxh-p7jc-5xh6 / CVE-2025-27109 (high, CWE-79, SSR inline-fragment escaping) and is why Dependabot alert 1 fires, even though `bun.lock` already resolved 1.9.13. The package is never imported (`grep -rn "solid-js" src/` → 0), never bundled (`assertNoPlainSolidImports` rejects plain Solid imports in `dist/`; the built bundles contain 0 hits), has no HTML sink (no `renderToString`, `innerHTML` or `solid-js/web`), and the Solid instance actually executed is the host's `opentui:runtime-module:solid-js` — so nothing was exploitable. Narrowing the range removes the false positive and blocks a future downgrade into the vulnerable versions; `^1.9.13` still satisfies `@opentui/solid`'s `^1.9.12` peer. The `@opentui/*` peers, `overrides` and the dependency itself are unchanged.
+
 ## v1.12.2 (2026-12-02)
 
 ### Fixed

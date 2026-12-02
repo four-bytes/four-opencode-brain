@@ -1,6 +1,6 @@
 {
   "name": "@four-bytes/four-opencode-brain",
-  "version": "1.12.2",
+  "version": "1.12.3",
   "description": "Unified brain plugin \u2014 single SQLite DB for RAG search, memory, and knowledge base",
   "license": "Apache-2.0",
   "type": "module",
@@ -30,7 +30,7 @@
     "@opentui/core": ">=0.8.0",
     "@opentui/solid": ">=0.8.0",
     "node-llama-cpp": "3.18.1",
-    "solid-js": ">=1.9.0",
+    "solid-js": "^1.9.13",
     "sqlite-vec": "0.1.9",
     "tree-sitter-javascript": "0.25.0",
     "tree-sitter-php": "0.24.2",
