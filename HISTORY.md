@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.12.1 (2026-12-02)
+
+### Fixed
+
+- The bold `Brain` label in the sidebar identity row renders in the host theme's text colour again (#283). The V2 port (#282) dropped the `fg` token, so under a V1 host the label fell back to the renderer default instead of `api.theme.current.text`. `BrainStatusHost` now carries `text: string | RGBA` — V1 fills it from `api.theme.current.text`, V2 from `context.theme.text.base` — and `SidebarSlot` applies it to the label on both paths.
+- The V2 `setup` cleanup is idempotent (#283): a `released` flag makes a second invocation a no-op instead of re-releasing both slot claims.
+
+### Tests
+
+- `test/tui-render.test.ts`: the V1 slot-name test and the V2 claim test are merged into one `cross-host slot isolation` block asserting each host sees only its own vocabulary (`sidebar_content`/`home_bottom` + `order: 60` vs. `sidebar.content`/`home.footer`). New tests pin the label colour on both hosts and assert cleanup called twice releases nothing twice. 405 tests (was 401).
+
 ## v1.12.0 (2026-12-02)
 
 ### Added
