@@ -1,5 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 
+import type { RGBA } from "@opentui/core";
 import type { TuiPlugin, TuiPluginApi, TuiThemeCurrent } from "@opencode-ai/plugin/tui";
 import { Plugin } from "@opencode/plugin/tui";
 import { useSlotStatusBridge, type SlotRendererLike } from "@four-bytes/opencode-plugin-lib/tui";
@@ -33,6 +34,12 @@ export type HostTheme = OpencodeThemeColors | TuiThemeCurrent;
  */
 export interface BrainStatusHost {
   readonly theme: HostTheme;
+  /**
+   * Base text colour, so the identity header uses the theme's text token on
+   * both hosts instead of the renderer default: V1 `api.theme.current.text`,
+   * V2 `context.theme.text.base`.
+   */
+  readonly text: string | RGBA;
   /** Repaint handle; both hosts expose `requestRender`. */
   readonly renderer?: SlotRendererLike;
   /** V2 slot input. Reserved: brain's status is project-scoped, not per session. */
@@ -48,7 +55,11 @@ function statusTheme(host: BrainStatusHost) {
 
 /** V1 host surface → the normalised one. */
 export function hostFromV1(api: TuiPluginApi): BrainStatusHost {
-  return { theme: api.theme.current, renderer: api.renderer };
+  return {
+    theme: api.theme.current,
+    text: api.theme.current.text,
+    renderer: api.renderer,
+  };
 }
 
 export interface BrainStatusProps {
@@ -90,7 +101,7 @@ export function SidebarSlot(props: BrainStatusProps) {
   return (
     <box width="100%" flexDirection="column">
       <box flexDirection="row">
-        <text><b>Brain</b></text>
+        <text fg={props.host.text}><b>Brain</b></text>
         <text fg={muted}> 🧠 {VERSION}</text>
       </box>
       <SidebarStatus host={props.host} />
@@ -125,7 +136,11 @@ const tui: TuiPlugin = (api) => {
 const v2Plugin = Plugin.define({
   id: "four-opencode-brain",
   setup(context) {
-    const host: BrainStatusHost = { theme: context.theme, renderer: context.renderer };
+    const host: BrainStatusHost = {
+      theme: context.theme,
+      text: context.theme.text.base,
+      renderer: context.renderer,
+    };
 
     const sidebar = context.ui.slot({
       append: "sidebar.content",
@@ -136,8 +151,12 @@ const v2Plugin = Plugin.define({
       render: () => <HomeStatus host={host} />,
     });
 
-    // Releasing a claim removes it; the host tears both down on unload.
+    // Releasing a claim removes it; the host tears both down on unload. The
+    // `released` guard makes a second (belt-and-braces) cleanup a no-op.
+    let released = false;
     return () => {
+      if (released) return;
+      released = true;
       sidebar();
       home();
     };

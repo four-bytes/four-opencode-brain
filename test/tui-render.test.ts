@@ -192,6 +192,16 @@ function textOf(nodes: readonly Descriptor[]): string {
   return out;
 }
 
+/** The identity header's `<text><b>Brain</b></text>` label descriptor. */
+function brainLabel(nodes: readonly Descriptor[]): Descriptor | undefined {
+  return nodes.find((node) => {
+    if (node.type !== "text") return false;
+    const children = node.props?.children;
+    const list = Array.isArray(children) ? children : [children];
+    return list.some((child) => (child as Descriptor | undefined)?.type === "b");
+  });
+}
+
 beforeEach(() => {
   hookCalls = [];
   created = 0;
@@ -292,8 +302,8 @@ describe("SidebarSlot keeps the #255 identity header (#262)", () => {
 });
 
 // V2 host (OpenCode >= 2): the same components mounted through `context.ui.slot`
-// instead of `api.slots.register`. The theme arrives as `ResolvedTheme`, so the
-// adapter maps it onto the flat V1 token names.
+// instead of `api.slots.register`. The theme arrives as `ResolvedTheme` and is
+// passed through unchanged; plugin-lib resolves both token shapes.
 const V2_THEME = {
   text: {
     base: "#fafafa",
@@ -372,6 +382,17 @@ describe("V2 slot entry (#281)", () => {
     expect(disposed).toEqual(["sidebar.content", "home.footer"]);
   });
 
+  test("cleanup is idempotent: a second call is a no-op", () => {
+    const { context, disposed } = makeV2Context();
+    const cleanup = tuiModule.v2Plugin.setup(context as never) as () => void;
+
+    cleanup();
+    expect(disposed).toEqual(["sidebar.content", "home.footer"]);
+
+    expect(() => cleanup()).not.toThrow();
+    expect(disposed).toEqual(["sidebar.content", "home.footer"]);
+  });
+
   test("sidebar claim paints the Brain row with the shared accessor", () => {
     const { context, claims } = makeV2Context();
     tuiModule.v2Plugin.setup(context as never);
@@ -418,14 +439,60 @@ describe("V2 slot entry (#281)", () => {
     expect(normalised.renderer).toBe(renderer);
     expect(normalised.sessionID).toBeUndefined();
   });
+});
 
-  test("V1 path still registers the V1 slot names", async () => {
+// The property the dual export exists for: neither host may see the other's
+// slot vocabulary. Merges the former "V1 path still registers the V1 slot
+// names" test (#281) into the isolation assertion.
+describe("cross-host slot isolation (#283)", () => {
+  test("V1 registration uses only V1 slot ids at order 60", async () => {
     const { api, registrations } = makeApi();
     await mod.tui(api as never);
-    expect(Object.keys(registrations[0]!.slots).sort()).toEqual([
-      "home_bottom",
-      "sidebar_content",
-    ]);
+
+    expect(registrations).toHaveLength(1);
+    expect(registrations[0]!.order).toBe(60);
+
+    const slots = Object.keys(registrations[0]!.slots).sort();
+    expect(slots).toEqual(["home_bottom", "sidebar_content"]);
+    expect(slots).not.toContain("sidebar.content");
+    expect(slots).not.toContain("home.footer");
+  });
+
+  test("V2 setup claims only V2 slot ids", () => {
+    const { context, claims } = makeV2Context();
+    const cleanup = tuiModule.v2Plugin.setup(context as never);
+
+    const paths = claims.map((claim) => claim.path);
+    expect(paths).toEqual(["sidebar.content", "home.footer"]);
+    expect(paths).not.toContain("sidebar_content");
+    expect(paths).not.toContain("home_bottom");
+
+    cleanup?.();
+  });
+});
+
+// V1 rendered the bold label in the renderer default after the port; both hosts
+// must pass a theme-derived text token instead (#283).
+describe("identity header uses the host text token (#283)", () => {
+  test("V1 label carries api.theme.current.text", () => {
+    const { api, theme } = makeApi();
+    const slot = tuiModule.SidebarSlot({ host: host(api) }) as Descriptor;
+
+    const label = brainLabel(walk(slot));
+    expect(label).toBeDefined();
+    expect(label!.props.fg).toBe(theme.text);
+  });
+
+  test("V2 label carries context.theme.text.base", () => {
+    const { context, claims } = makeV2Context();
+    tuiModule.v2Plugin.setup(context as never);
+
+    const nodes = walk(
+      claims.find((claim) => claim.path === "sidebar.content")!.render({ sessionID: "ses_1" }),
+    );
+    const label = brainLabel(nodes);
+    expect(label).toBeDefined();
+    expect(label!.props.fg).toBe(V2_THEME.text.base);
   });
 });
 
