@@ -1,4 +1,5 @@
 import { rmSync, renameSync } from "node:fs";
+import { assertSelfContainedDeclaration } from "./check-declarations";
 import { assertNoPlainSolidImports } from "./check-tui-runtime";
 
 const { version } = (await Bun.file("package.json").json()) as { version: string };
@@ -79,13 +80,10 @@ if (tscTypes.exitCode !== 0) {
 
 const entryDeclaration = `${typesTmp}/four-opencode-brain.d.ts`;
 const entryDeclarationSource = await Bun.file(entryDeclaration).text();
-// A relative import would point at a module that does not ship (dist/ holds only
-// the bundles), so it would be a broken types target even though the file exists.
-if (/^\s*import[^;\n]*from\s*["']\.\.?\//m.test(entryDeclarationSource)) {
-  throw new Error(
-    `${entryDeclaration} imports a local module — the published d.ts must be self-contained (external imports only).`,
-  );
-}
+// A relative reference points at a module that does not ship (see the guard in
+// scripts/check-declarations.ts) — the scan covers every shape, not just
+// `import … from`, which let re-exports and inline `import()` types through.
+assertSelfContainedDeclaration(entryDeclarationSource, entryDeclaration);
 await Bun.write("dist/four-opencode-brain.d.ts", entryDeclarationSource);
 
 // 6. Host Solid runtime only (plugin-lib #79 / brain #262): fail the build if

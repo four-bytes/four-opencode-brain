@@ -3,11 +3,11 @@
 // Brain CLI — standalone CLI for four-opencode-brain functions
 //
 // Usage:
-//   bun run src/cli.ts ingest <path> [--recursive] [--reindex]
-//   bun run src/cli.ts search <query> [--content-type <type>] [--limit <n>]
-//   bun run src/cli.ts memory list|add <title> <content> [--type <type>]
-//   bun run src/cli.ts stats
-//   bun run src/cli.ts kb     get|add|search <args>
+//   brain-cli ingest <path> [--recursive] [--reindex]
+//   brain-cli search <query> [--content-type <type>] [--limit <n>]
+//   brain-cli memory list|add <title> <content> [--type <type>]
+//   brain-cli stats
+//   brain-cli kb     get|add|search <args>
 // ---------------------------------------------------------------------------
 
 import { initBrainDatabase, dbStats, hashContent } from "./schema";
@@ -137,7 +137,7 @@ Commands:
 
 async function cmdIngest(args: string[]): Promise<void> {
   if (args.length === 0) {
-    console.error("Usage: bun run src/cli.ts ingest <path> [--recursive] [--reindex]");
+    console.error("Usage: brain-cli ingest <path> [--recursive] [--reindex]");
     process.exit(1);
   }
 
@@ -160,7 +160,7 @@ async function cmdIngest(args: string[]): Promise<void> {
 
 async function cmdSearch(args: string[]): Promise<void> {
   if (args.length === 0) {
-    console.error("Usage: bun run src/cli.ts search <query> [--content-type <type>] [--limit <n>]");
+    console.error("Usage: brain-cli search <query> [--content-type <type>] [--limit <n>]");
     process.exit(1);
   }
 
@@ -186,7 +186,7 @@ async function cmdSearch(args: string[]): Promise<void> {
 
 async function cmdMemory(args: string[]): Promise<void> {
   if (args.length === 0) {
-    console.error("Usage: bun run src/cli.ts memory <list|add|search|get|forget> [...]");
+    console.error("Usage: brain-cli memory <list|add|search|get|forget> [...]");
     process.exit(1);
   }
 
@@ -207,7 +207,7 @@ async function cmdMemory(args: string[]): Promise<void> {
         const title = rest[0];
         const content = rest[1];
         if (!title || !content) {
-          console.error("Usage: bun run src/cli.ts memory add <title> <content> [--type <type>] [--tags <tags>]");
+          console.error("Usage: brain-cli memory add <title> <content> [--type <type>] [--tags <tags>]");
           process.exit(1);
         }
         const type = (extractArg(rest, "--type") ?? "fact") as any;
@@ -219,7 +219,7 @@ async function cmdMemory(args: string[]): Promise<void> {
       case "search": {
         const query = rest[0];
         if (!query) {
-          console.error("Usage: bun run src/cli.ts memory search <query> [--type <type>]");
+          console.error("Usage: brain-cli memory search <query> [--type <type>]");
           process.exit(1);
         }
         const type = extractArg(rest, "--type");
@@ -230,7 +230,7 @@ async function cmdMemory(args: string[]): Promise<void> {
       case "get": {
         const id = rest[0];
         if (!id) {
-          console.error("Usage: bun run src/cli.ts memory get <id>");
+          console.error("Usage: brain-cli memory get <id>");
           process.exit(1);
         }
         const entry = memoryGet(db, id);
@@ -240,7 +240,7 @@ async function cmdMemory(args: string[]): Promise<void> {
       case "forget": {
         const id = rest[0];
         if (!id) {
-          console.error("Usage: bun run src/cli.ts memory forget <id>");
+          console.error("Usage: brain-cli memory forget <id>");
           process.exit(1);
         }
         const ok = memoryForget(db, id);
@@ -267,7 +267,7 @@ async function cmdDiary(args: string[], db: any): Promise<void> {
     const title = rest[0];
     const content = rest[1];
     if (!title || !content) {
-      console.error("Usage: bun run src/cli.ts memory diary add <title> <content> [--date YYYY-MM-DD]");
+      console.error("Usage: brain-cli memory diary add <title> <content> [--date YYYY-MM-DD]");
       process.exit(1);
     }
     const date = extractArg(rest, "--date");
@@ -324,7 +324,7 @@ async function cmdStats(): Promise<void> {
 
 async function cmdKb(args: string[]): Promise<void> {
   if (args.length === 0) {
-    console.error("Usage: bun run src/cli.ts kb <get|add|record|review|search> [...]");
+    console.error("Usage: brain-cli kb <get|add|record|review|search> [...]");
     process.exit(1);
   }
 
@@ -336,7 +336,7 @@ async function cmdKb(args: string[]): Promise<void> {
       case "get": {
         const entryKey = rest[0];
         if (!entryKey) {
-          console.error("Usage: bun run src/cli.ts kb get <key> [--kind <k>]");
+          console.error("Usage: brain-cli kb get <key> [--kind <k>]");
           process.exit(1);
         }
         const kind = extractArg(rest, "--kind");
@@ -348,7 +348,7 @@ async function cmdKb(args: string[]): Promise<void> {
         const entryKey = rest[0];
         const title = rest[1] ?? rest[0];
         if (!entryKey) {
-          console.error("Usage: bun run src/cli.ts kb add <key> [title] [options]");
+          console.error("Usage: brain-cli kb add <key> [title] [options]");
           process.exit(1);
         }
         const result = kbAdd(db, {
@@ -369,7 +369,7 @@ async function cmdKb(args: string[]): Promise<void> {
         const entryKey = rest[0];
         const outcome = extractArg(rest, "--outcome") as string;
         if (!entryKey || !outcome) {
-          console.error("Usage: bun run src/cli.ts kb record <key> --outcome fixed|failed|workaround|observed");
+          console.error("Usage: brain-cli kb record <key> --outcome fixed|failed|workaround|observed");
           process.exit(1);
         }
         const kind = extractArg(rest, "--kind") ?? "problem";
@@ -390,7 +390,7 @@ async function cmdKb(args: string[]): Promise<void> {
         const entryKey = rest[0];
         const reviewState = extractArg(rest, "--state") as string;
         if (!entryKey || !reviewState) {
-          console.error("Usage: bun run src/cli.ts kb review <key> --state draft|reviewed|accepted|rejected|superseded [--confidence <n>]");
+          console.error("Usage: brain-cli kb review <key> --state draft|reviewed|accepted|rejected|superseded [--confidence <n>]");
           process.exit(1);
         }
         const kind = extractArg(rest, "--kind") ?? "problem";
@@ -407,7 +407,7 @@ async function cmdKb(args: string[]): Promise<void> {
       case "search": {
         const query = rest[0];
         if (!query) {
-          console.error("Usage: bun run src/cli.ts kb search <query> [options]");
+          console.error("Usage: brain-cli kb search <query> [options]");
           process.exit(1);
         }
         const results = kbSearch(db, {
