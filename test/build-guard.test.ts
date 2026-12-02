@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { findRelativeDeclarationRefs } from "../scripts/check-declarations";
 import {
   findPlainSolidImports,
   readDistSources,
@@ -46,5 +48,40 @@ describe("host Solid runtime guard (#262 / plugin-lib #79)", () => {
     expect(
       findPlainSolidImports(readDistSources(join(import.meta.dir, "..", "dist"))),
     ).toEqual([]);
+  });
+});
+
+describe("entry declaration guard (#278)", () => {
+  test("accepts a declaration with external imports only", () => {
+    const source = [
+      'import type { Hooks } from "@opencode-ai/plugin";',
+      "export declare const brain: (hooks: Hooks) => void;",
+      'export type { Config } from "@opencode-ai/plugin";',
+    ].join("\n");
+    expect(findRelativeDeclarationRefs(source)).toEqual([]);
+  });
+
+  test("rejects every relative reference form", () => {
+    const cases: Array<[string, string]> = [
+      ['import type { X } from "./config";', "./config"],
+      ['import { X } from "../shared";', "../shared"],
+      ['export type { X } from "./config";', "./config"],
+      ['export * from "./config";', "./config"],
+      ['export type P = import("./config").X;', "./config"],
+      ['export declare const p: typeof import("./config");', "./config"],
+      ['declare module "./config" { export const x: 1; }', "./config"],
+      ['/// <reference path="./types/x.d.ts" />', "./types/x.d.ts"],
+    ];
+    for (const [source, specifier] of cases) {
+      expect(findRelativeDeclarationRefs(source)).toContain(specifier);
+    }
+  });
+
+  test("shipped entry declaration is self-contained", () => {
+    const source = readFileSync(
+      join(import.meta.dir, "..", "dist", "four-opencode-brain.d.ts"),
+      "utf-8",
+    );
+    expect(findRelativeDeclarationRefs(source)).toEqual([]);
   });
 });
