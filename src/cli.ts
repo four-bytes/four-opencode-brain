@@ -82,7 +82,7 @@ async function main(): Promise<void> {
 
 function printUsage(): void {
   console.log(`
-Usage: bun run src/cli.ts <command> [options]
+Usage: brain-cli <command> [options]
 
 Commands:
   ingest <path>              Ingest files/directories into brain index

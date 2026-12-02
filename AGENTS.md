@@ -35,7 +35,8 @@ For local dev guidance, see `AGENTS.local.md` (gitignored, machine-specific).
 - Local gate: `bun run typecheck` (`tsc --noEmit`, 0 errors) → `bun test` (green) → `bun run build`
 - EVERY code change ends with: version bump in `package.json` + `bun run build`
 - No merge without current `dist/`
-- `dist/` is gitignored, freshly built on `npm publish`
+- `dist/` is gitignored, freshly built on `npm publish` (`prepublishOnly` → `bun run build`)
+- **Exception — `dist/` is untracked in git and published anyway:** `dist/` stays in `.gitignore` (the repo builds on install, the binaries never enter git) *and* is listed in the `files` array of `package.json` (the tarball ships the built output). The two mechanisms are independent: `.gitignore` controls git, `files` controls the npm packlist. Never drop one to satisfy the other — a tarball without `files` falls back to `.gitignore` and silently loses `dist/` (#278). `bin` and `exports.*.types` must resolve into `dist/` too: a bin pointing at `src/` ships one file whose imports do not, and a `types` target needs a declaration the build actually emits.
 
 ## Standards
 
