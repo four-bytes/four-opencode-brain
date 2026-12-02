@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.10.1 (2026-12-02)
+
+### Fixed
+
+- The TUI no longer freezes after a re-mount. Brain mounts the shared plugin-lib `StatusPanel`/`StatusLine` through one registry-shared own-status bridge: both components ask the registry for `{ plugin: "brain" }`, which returns the same instance, so home and sidebar share one store, one bus connection and one signal (#262). The sidebar keeps the `🧠 <version>` identity header (`SidebarSlot`). Five root causes are addressed: brain subscribes to its own `status/plugin/brain` channel (never the wildcard); both components use the registry-shared bridge; brain never calls `requestRender` itself; plugin-lib v0.13.0 keeps stable rows and throttles progress to ≤ 10/s; and there is one bus with no `useServiceBus` fallback churn.
+- The TUI resolves Solid only through the opencode host runtime. The build now fails (`scripts/check-tui-runtime.ts`, comment-aware scan) if any shipped `dist` module imports plain `solid-js`, which would create a second reactive runtime (plugin-lib #79).
+- Tests cover the wiring against the REAL shared bridge: `requestRender` coalescing is measured on `createSharedSlotStatusBridge` (one connect, no synchronous render per message, a 1000-message burst stays bounded with one stable row and the trailing value kept) and foreign-plugin statuses are ignored. A user-run `scripts/live-check-262.sh` reproduces the scenario with a fully sanitized throwaway HOME/XDG env (`env -i`) that never touches the real config.
+
 ## v1.10.0 (2026-11-30)
 
 ### Added
