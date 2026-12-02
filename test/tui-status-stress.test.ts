@@ -99,9 +99,9 @@ beforeEach(() => {
 afterAll(() => {
   current?.dispose();
   current = undefined;
-  // Restores spies/mock functions only; module mocks cannot be unregistered in
-  // Bun 1.4, which is why the two shims above are duplicated verbatim in
-  // tui-render.test.ts.
+  // mock.restore() restores spied-on properties only; plain mock() functions
+  // and mock.module() overrides are left in place, which is why the two shims
+  // above are duplicated verbatim in tui-render.test.ts.
   mock.restore();
 });
 

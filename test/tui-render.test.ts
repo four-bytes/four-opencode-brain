@@ -1,8 +1,8 @@
 // Issue #262 — StatusPanel/StatusLine are mounted through ONE registry-shared
 // slot bridge filtered to brain's own channel. plugin-lib's documented
 // lifecycle: each component calls the hook at mount and the registry returns
-// the same instance for the same filter. Pins the wiring without a live TUI and
-// without the plugin-lib host-runtime virtual modules.
+// the same instance for the same filter. Pins the wiring without a live TUI; the
+// plugin-lib host-runtime virtual modules are stubbed below instead.
 
 import { afterAll, beforeEach, describe, expect, mock, test } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -195,9 +195,10 @@ beforeEach(() => {
 });
 
 afterAll(() => {
-  // Restores spies and mock functions. This does NOT remove `mock.module()`
-  // overrides (Bun 1.4), which is exactly why every module mock in this file is
-  // partial — see the "explicit mock scope" block at the top.
+  // mock.restore() restores spied-on properties only; plain mock() functions
+  // and mock.module() overrides are left in place. That is exactly why every
+  // module mock in this file is partial — see the "explicit mock scope" block
+  // at the top.
   mock.restore();
 });
 
