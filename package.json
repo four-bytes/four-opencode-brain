@@ -1,7 +1,7 @@
 {
   "name": "@four-bytes/four-opencode-brain",
-  "version": "1.11.0",
-  "description": "Unified brain plugin — single SQLite DB for RAG search, memory, and knowledge base",
+  "version": "1.12.0",
+  "description": "Unified brain plugin \u2014 single SQLite DB for RAG search, memory, and knowledge base",
   "license": "Apache-2.0",
   "type": "module",
   "main": "./dist/four-opencode-brain.js",
@@ -17,13 +17,13 @@
     "four-bytes"
   ],
   "dependencies": {
-    "@four-bytes/opencode-plugin-lib": "github:four-bytes/four-opencode-plugin-lib#v0.13.0",
+    "@four-bytes/opencode-plugin-lib": "github:four-bytes/four-opencode-plugin-lib#v0.15.1",
     "@opencode-ai/plugin": "1.16.2",
     "@opencode/plugin": "2.4.3",
-    "@opentui/core": "0.4.5",
-    "@opentui/solid": "0.4.5",
+    "@opentui/core": ">=0.8.0",
+    "@opentui/solid": ">=0.8.0",
     "node-llama-cpp": "3.18.1",
-    "solid-js": "1.9.13",
+    "solid-js": ">=1.9.0",
     "sqlite-vec": "0.1.9",
     "tree-sitter-javascript": "0.25.0",
     "tree-sitter-php": "0.24.2",

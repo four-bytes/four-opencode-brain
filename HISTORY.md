@@ -1,5 +1,22 @@
 # Changelog
 
+## v1.12.0 (2026-12-02)
+
+### Added
+
+- The TUI part now loads in **OpenCode V2 and V1 from one default export** (#281), the same dual shape the server entry already uses. V2 (`@opencode/plugin` 2.4.3) gets `Plugin.define({ id, setup })`: `setup()` claims `sidebar.content` and `home.footer` through `context.ui.slot({ append, render })` and returns a cleanup that releases both claims. V1 keeps the unchanged `tui` export with `api.slots.register` and the V1 slot names `sidebar_content` / `home_bottom`. Before this, the V2 host rejected the module with `Invalid V2 TUI plugin module: <target>` because its validator requires `id` + a `setup` function on the default export.
+
+### Changed
+
+- One component body serves both hosts. `HomeStatus`, `SidebarStatus` and `SidebarSlot` now take a normalised `BrainStatusHost` (`{ theme, renderer?, sessionID? }`) instead of `TuiPluginApi`; `hostFromV1(api)` adapts `api.theme.current` + `api.renderer`, while V2 passes `context.theme` + `context.renderer`. The plugin-lib status bridge, `StatusPanel`/`StatusLine` and the bus wiring are otherwise unchanged. The adapter also carries the V2 `sidebar.content` `sessionID`, reserved for session-scoped status.
+- `@four-bytes/opencode-plugin-lib` v0.13.0 → **v0.15.1**: `statusThemeFromOpencode` now resolves the nested V2 `ResolvedTheme` tokens itself (`text.feedback.<kind>.base`, `text.muted`, `border.base`, `hue.accent[500]` after the flat V1 names), so this plugin passes `context.theme` through instead of mapping colours by hand. `@opentui/core` / `@opentui/solid` moved to `>=0.8.0` (2.4.3 peer range) and `solid-js` to `>=1.9.0`.
+- `home.footer` is the V2 home counterpart of the V1 `home_bottom` slot: V2 publishes no home body slot, so the additive claim lands in the footer (`append`, like go-meter's sidebar row).
+
+### Notes
+
+- Verified in an isolated V2 host (`opencode 2.4.3` standalone, own `XDG_*` homes, pty capture, only brain configured): no `Invalid V2 TUI plugin module`, no `No renderer found`, no crash toast. The sidebar paints the `Brain 🧠 1.12.0` identity row and the live status line (`⚠ brain: index stale 7/10`) from the plugin-lib bus. Brain's own steady state is `ok`, and `StatusLine` hides `ok` by design, so the line appears only for `busy`/`warn`/`error` exactly as in V1.
+- In that build the `home.footer` claim is accepted (registered without error) but the home route lays out no footer region: probes claiming `app`, `home.footer` and `home.footer.status` render nothing on home while `app` does render on the session route. That is a property of this host's home layout, not of the claim.
+
 ## v1.11.0 (2026-12-02)
 
 ### Changed

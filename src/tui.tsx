@@ -1,19 +1,58 @@
 /** @jsxImportSource @opentui/solid */
 
-import type { TuiPlugin, TuiPluginApi } from "@opencode-ai/plugin/tui";
-import { useSlotStatusBridge } from "@four-bytes/opencode-plugin-lib/tui";
+import type { TuiPlugin, TuiPluginApi, TuiThemeCurrent } from "@opencode-ai/plugin/tui";
+import { Plugin } from "@opencode/plugin/tui";
+import { useSlotStatusBridge, type SlotRendererLike } from "@four-bytes/opencode-plugin-lib/tui";
 import {
   StatusLine,
   StatusPanel,
   statusThemeFromOpencode,
+  type OpencodeThemeColors,
 } from "@four-bytes/opencode-plugin-lib/tui-components";
 import { VERSION } from "./shared";
 
 /** Brain's own status channel: `status/plugin/brain` (never the wildcard). */
 export const BRAIN_PLUGIN_ID = "brain";
 
+/**
+ * Either host's theme surface: V1 `api.theme.current` (flat tokens) or V2
+ * `context.theme` (`@opencode/theme` `ResolvedTheme`, nested tokens).
+ *
+ * plugin-lib >= 0.15 `statusThemeFromOpencode` reads both shapes — flat token
+ * first, nested `text.feedback.*.base` / `border.base` / `hue.accent[500]`
+ * second — so no per-host colour mapping lives in this file.
+ */
+export type HostTheme = OpencodeThemeColors | TuiThemeCurrent;
+
+/**
+ * Normalised host surface — the only thing the components read, so one body
+ * serves both host generations:
+ *
+ * - V1: `api.theme.current` + `api.renderer`
+ * - V2: `context.theme` + `context.renderer`
+ */
+export interface BrainStatusHost {
+  readonly theme: HostTheme;
+  /** Repaint handle; both hosts expose `requestRender`. */
+  readonly renderer?: SlotRendererLike;
+  /** V2 slot input. Reserved: brain's status is project-scoped, not per session. */
+  readonly sessionID?: string;
+}
+
+/** Theme for the status components, whichever host supplied it. */
+function statusTheme(host: BrainStatusHost) {
+  // V2's ResolvedTheme is structurally the nested part of OpencodeThemeColors;
+  // V1's flat tokens are the flat part. The library resolves flat → nested.
+  return statusThemeFromOpencode(host.theme as OpencodeThemeColors);
+}
+
+/** V1 host surface → the normalised one. */
+export function hostFromV1(api: TuiPluginApi): BrainStatusHost {
+  return { theme: api.theme.current, renderer: api.renderer };
+}
+
 export interface BrainStatusProps {
-  api: TuiPluginApi;
+  host: BrainStatusHost;
 }
 
 /**
@@ -21,18 +60,17 @@ export interface BrainStatusProps {
  *
  * Both components ask the plugin-lib registry for `{ plugin: "brain" }`; the
  * registry returns one shared instance, so home and sidebar share one store,
- * one bus connection and one signal. plugin-lib v0.13.0 coalesces repaints (at
- * most one per frame), throttles progress to <= 10/s, keeps one stable status
- * object per plugin and reuses a single in-process bus fallback (#82), so this
- * file adds no explicit render request, no array rebuild and no own
- * subscription.
+ * one bus connection and one signal. plugin-lib coalesces repaints (at most one
+ * per frame), throttles progress to <= 10/s, keeps one stable status object per
+ * plugin and reuses a single in-process bus fallback (#82), so this file adds no
+ * explicit render request, no array rebuild and no own subscription.
  */
 export function HomeStatus(props: BrainStatusProps) {
-  const bridge = useSlotStatusBridge(props.api.renderer, { plugin: BRAIN_PLUGIN_ID });
+  const bridge = useSlotStatusBridge(props.host.renderer, { plugin: BRAIN_PLUGIN_ID });
   return (
     <StatusPanel
       statuses={bridge.statuses}
-      theme={statusThemeFromOpencode(props.api.theme.current)}
+      theme={statusTheme(props.host)}
       emptyText={`🧠 ${VERSION}`}
     />
   );
@@ -40,40 +78,78 @@ export function HomeStatus(props: BrainStatusProps) {
 
 /** Session sidebar line; same shared bridge and theme as the home panel. */
 export function SidebarStatus(props: BrainStatusProps) {
-  const bridge = useSlotStatusBridge(props.api.renderer, { plugin: BRAIN_PLUGIN_ID });
+  const bridge = useSlotStatusBridge(props.host.renderer, { plugin: BRAIN_PLUGIN_ID });
   return (
-    <StatusLine
-      statuses={bridge.statuses}
-      theme={statusThemeFromOpencode(props.api.theme.current)}
-    />
+    <StatusLine statuses={bridge.statuses} theme={statusTheme(props.host)} />
   );
 }
 
 /** Sidebar slot: keeps the #255 identity header, then the shared StatusLine. */
-export function SidebarSlot(props: { api: TuiPluginApi }) {
+export function SidebarSlot(props: BrainStatusProps) {
+  const muted = statusTheme(props.host).muted;
   return (
     <box width="100%" flexDirection="column">
       <box flexDirection="row">
-        <text fg={props.api.theme.current.text}><b>Brain</b></text>
-        <text fg={props.api.theme.current.textMuted}> 🧠 {VERSION}</text>
+        <text><b>Brain</b></text>
+        <text fg={muted}> 🧠 {VERSION}</text>
       </box>
-      <SidebarStatus api={props.api} />
+      <SidebarStatus host={props.host} />
     </box>
   );
 }
 
+// ---------------------------------------------------------------------------
+// V1 entry: `api.slots.register` with the V1 slot names (`sidebar_content`,
+// `home_bottom`). Unchanged behaviour for OpenCode 1.x TUI hosts.
+// ---------------------------------------------------------------------------
+
 const tui: TuiPlugin = (api) => {
+  const host = hostFromV1(api);
   api.slots.register({
     order: 60,
     slots: {
-      sidebar_content: () => <SidebarSlot api={api} />,
-      home_bottom: () => <HomeStatus api={api} />,
+      sidebar_content: () => <SidebarSlot host={host} />,
+      home_bottom: () => <HomeStatus host={host} />,
     },
   });
   return Promise.resolve();
 };
 
-export default {
+// ---------------------------------------------------------------------------
+// V2 entry: `context.ui.slot` with the V2 slot paths. V2 has no `order` and no
+// V1 slot names; `sidebar_content` → `sidebar.content` and `home_bottom` →
+// `home.footer` (there is no home body slot in the V2 tree, so the additive
+// claim lands in the footer, like go-meter's sidebar row).
+// ---------------------------------------------------------------------------
+
+const v2Plugin = Plugin.define({
   id: "four-opencode-brain",
+  setup(context) {
+    const host: BrainStatusHost = { theme: context.theme, renderer: context.renderer };
+
+    const sidebar = context.ui.slot({
+      append: "sidebar.content",
+      render: (input) => <SidebarSlot host={{ ...host, sessionID: input.sessionID }} />,
+    });
+    const home = context.ui.slot({
+      append: "home.footer",
+      render: () => <HomeStatus host={host} />,
+    });
+
+    // Releasing a claim removes it; the host tears both down on unload.
+    return () => {
+      sidebar();
+      home();
+    };
+  },
+});
+
+// Dual export, same shape as the server entry: V2 picks `setup`, V1 picks
+// `tui`. `id` is shared so both hosts key the plugin identically.
+export default {
+  ...v2Plugin,
   tui,
 };
+
+// Named exports for tests / advanced wiring.
+export { v2Plugin, tui };

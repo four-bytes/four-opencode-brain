@@ -118,6 +118,11 @@ const tuiModule = await import("../src/tui");
 const mod = tuiModule.default;
 const SRC = readFileSync(join(import.meta.dir, "..", "src", "tui.tsx"), "utf-8");
 
+/** V1 api → the normalised host the components take, exactly like `tui()`. */
+function host(api: unknown) {
+  return tuiModule.hostFromV1(api as never);
+}
+
 function makeApi() {
   const theme = {
     success: "#0f0",
@@ -228,8 +233,8 @@ describe("one own-status bridge created at mount (#262)", () => {
   test("home + sidebar mount the same registry bridge", () => {
     const { api, renderer } = makeApi();
 
-    const home = tuiModule.HomeStatus({ api }) as Descriptor;
-    const sidebar = tuiModule.SidebarStatus({ api }) as Descriptor;
+    const home = tuiModule.HomeStatus({ host: host(api) }) as Descriptor;
+    const sidebar = tuiModule.SidebarStatus({ host: host(api) }) as Descriptor;
 
     expect(hookCalls).toHaveLength(2);
     expect(created).toBe(1);
@@ -246,7 +251,7 @@ describe("one own-status bridge created at mount (#262)", () => {
 describe("components render the shared accessor with the host theme (#262)", () => {
   test("home renders StatusPanel with the shared accessor + mapped theme", () => {
     const { api, theme } = makeApi();
-    const tree = tuiModule.HomeStatus({ api }) as Descriptor;
+    const tree = tuiModule.HomeStatus({ host: host(api) }) as Descriptor;
 
     expect(tree.type).toBe("StatusPanel");
     expect(tree.props.statuses).toBe(shared!.statuses);
@@ -256,8 +261,8 @@ describe("components render the shared accessor with the host theme (#262)", () 
 
   test("sidebar renders StatusLine with the same accessor + mapped theme", () => {
     const { api, theme } = makeApi();
-    const home = tuiModule.HomeStatus({ api }) as Descriptor;
-    const tree = tuiModule.SidebarStatus({ api }) as Descriptor;
+    const home = tuiModule.HomeStatus({ host: host(api) }) as Descriptor;
+    const tree = tuiModule.SidebarStatus({ host: host(api) }) as Descriptor;
 
     expect(tree.type).toBe("StatusLine");
     expect(tree.props.statuses).toBe(shared!.statuses);
@@ -268,7 +273,7 @@ describe("components render the shared accessor with the host theme (#262)", () 
 
   test("home shows the build-time version before the first status", () => {
     const { api } = makeApi();
-    const tree = tuiModule.HomeStatus({ api }) as Descriptor;
+    const tree = tuiModule.HomeStatus({ host: host(api) }) as Descriptor;
     expect(String(tree.props.emptyText)).toBe(`🧠 ${VERSION}`);
   });
 });
@@ -276,13 +281,151 @@ describe("components render the shared accessor with the host theme (#262)", () 
 describe("SidebarSlot keeps the #255 identity header (#262)", () => {
   test("box descriptor contains the shared StatusLine and the 🧠 version header", () => {
     const { api } = makeApi();
-    const slot = tuiModule.SidebarSlot({ api }) as Descriptor;
+    const slot = tuiModule.SidebarSlot({ host: host(api) }) as Descriptor;
     expect(slot.type).toBe("box");
 
     const nodes = walk(slot);
     expect(nodes.some((n) => n.type === "StatusLine")).toBe(true);
     expect(nodes.some((n) => n.type === "SidebarStatus")).toBe(true);
     expect(textOf(nodes)).toContain(`🧠 ${VERSION}`);
+  });
+});
+
+// V2 host (OpenCode >= 2): the same components mounted through `context.ui.slot`
+// instead of `api.slots.register`. The theme arrives as `ResolvedTheme`, so the
+// adapter maps it onto the flat V1 token names.
+const V2_THEME = {
+  text: {
+    base: "#fafafa",
+    muted: "#7c7c7c",
+    feedback: {
+      success: { base: "#00ff00" },
+      warning: { base: "#ffff00" },
+      error: { base: "#ff0000" },
+      info: { base: "#00ffff" },
+    },
+  },
+  background: { raised: { base: "#111111" } },
+  border: { base: "#222222" },
+  hue: { accent: { 500: "#0000ff" } },
+};
+
+interface Claim {
+  placement: string;
+  path: string;
+  render: (input: Record<string, unknown>) => unknown;
+}
+
+function makeV2Context(theme: unknown = V2_THEME) {
+  const claims: Claim[] = [];
+  const disposed: string[] = [];
+  const context = {
+    options: {},
+    theme,
+    renderer: {
+      requestRender: () => {
+        throw new Error("brain must never call requestRender itself");
+      },
+    },
+    ui: {
+      slot(claim: Record<string, unknown>) {
+        const placement = ["append", "prepend", "before", "after", "replace"].find(
+          (key) => key in claim,
+        )!;
+        const path = String(claim[placement]);
+        claims.push({ placement, path, render: claim.render as Claim["render"] });
+        return () => {
+          disposed.push(path);
+        };
+      },
+    },
+  };
+  return { context, claims, disposed };
+}
+
+describe("V2 slot entry (#281)", () => {
+  test("dual export: V2 setup + V1 tui under one id", () => {
+    expect(typeof mod.tui).toBe("function");
+    expect(typeof mod.setup).toBe("function");
+    expect(mod.setup).toBe(tuiModule.v2Plugin.setup);
+    expect(mod.id).toBe("four-opencode-brain");
+    expect(tuiModule.v2Plugin.id).toBe("four-opencode-brain");
+  });
+
+  test("setup claims the documented slot paths with append", () => {
+    const { context, claims } = makeV2Context();
+    const cleanup = tuiModule.v2Plugin.setup(context as never);
+
+    expect(claims.map((claim) => `${claim.placement}:${claim.path}`)).toEqual([
+      "append:sidebar.content",
+      "append:home.footer",
+    ]);
+    expect(hookCalls).toHaveLength(0);
+
+    cleanup?.();
+  });
+
+  test("cleanup releases every claim", () => {
+    const { context, disposed } = makeV2Context();
+    const cleanup = tuiModule.v2Plugin.setup(context as never) as () => void;
+    cleanup();
+    expect(disposed).toEqual(["sidebar.content", "home.footer"]);
+  });
+
+  test("sidebar claim paints the Brain row with the shared accessor", () => {
+    const { context, claims } = makeV2Context();
+    tuiModule.v2Plugin.setup(context as never);
+
+    const sidebarClaim = claims.find((claim) => claim.path === "sidebar.content")!;
+    const nodes = walk(sidebarClaim.render({ sessionID: "ses_1" }));
+
+    expect(nodes.some((node) => node.type === "StatusLine")).toBe(true);
+    expect(nodes.some((node) => node.type === "SidebarSlot")).toBe(true);
+    expect(textOf(nodes)).toContain("Brain");
+    expect(textOf(nodes)).toContain(`🧠 ${VERSION}`);
+    expect(nodes.find((node) => node.type === "StatusLine")!.props.statuses).toBe(
+      shared!.statuses,
+    );
+  });
+
+  test("home claim paints the StatusPanel", () => {
+    const { context, claims } = makeV2Context();
+    tuiModule.v2Plugin.setup(context as never);
+
+    const homeClaim = claims.find((claim) => claim.path === "home.footer")!;
+    const nodes = walk(homeClaim.render({}));
+
+    expect(nodes.some((node) => node.type === "HomeStatus")).toBe(true);
+    const panel = nodes.find((node) => node.type === "StatusPanel")!;
+    expect(panel.props.emptyText).toBe(`🧠 ${VERSION}`);
+  });
+
+  test("V2 theme reaches statusThemeFromOpencode unchanged", () => {
+    const { context, claims } = makeV2Context();
+    tuiModule.v2Plugin.setup(context as never);
+
+    // Components run when the descriptor tree is resolved, so walk it.
+    walk(claims.find((claim) => claim.path === "sidebar.content")!.render({ sessionID: "ses_1" }));
+    // plugin-lib >= 0.15 resolves the nested V2 tokens itself, so the host
+    // theme is passed through rather than mapped in this file.
+    expect(themeCalls.at(-1)).toBe(V2_THEME);
+  });
+
+  test("hostFromV1 carries the V1 theme and renderer unchanged", () => {
+    const { api, theme, renderer } = makeApi();
+    const normalised = tuiModule.hostFromV1(api as never);
+    expect(normalised.theme).toBe(theme);
+    expect(normalised.renderer).toBe(renderer);
+    expect(normalised.sessionID).toBeUndefined();
+  });
+
+  test("V1 path still registers the V1 slot names", async () => {
+    const { api, registrations } = makeApi();
+    await mod.tui(api as never);
+    expect(Object.keys(registrations[0]!.slots).sort()).toEqual([
+      "home_bottom",
+      "sidebar_content",
+    ]);
   });
 });
 
@@ -333,8 +476,8 @@ describe("shipped TUI bundle wires the same registry bridge (#262)", () => {
     await built.default.tui(api as never);
     expect(hookCalls).toHaveLength(0);
 
-    const home = built.HomeStatus({ api }) as Descriptor;
-    const sidebar = built.SidebarStatus({ api }) as Descriptor;
+    const home = built.HomeStatus({ host: built.hostFromV1(api) }) as Descriptor;
+    const sidebar = built.SidebarStatus({ host: built.hostFromV1(api) }) as Descriptor;
 
     expect(hookCalls).toHaveLength(2);
     expect(created).toBe(1);
