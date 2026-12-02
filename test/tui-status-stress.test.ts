@@ -15,6 +15,13 @@ function createSignal<T>(value: T) {
 }
 
 const noop = () => undefined;
+// Mock scope (issue #262): `bun test` shares one module registry across files,
+// and Bun 1.4's `mock.restore()` does not remove `mock.module()` overrides. These
+// two host-runtime shims are therefore registered identically in
+// tui-render.test.ts too, so whichever file runs first the other still works.
+// Everything else this file needs (`createSharedSlotStatusBridge`) is never
+// mocked by any test file — tui-render.test.ts spreads the real entry instead of
+// replacing it, so the real bridge is present regardless of file order.
 mock.module("opentui:runtime-module:solid-js", () => ({
   For: noop,
   Show: noop,
@@ -92,6 +99,10 @@ beforeEach(() => {
 afterAll(() => {
   current?.dispose();
   current = undefined;
+  // Restores spies/mock functions only; module mocks cannot be unregistered in
+  // Bun 1.4, which is why the two shims above are duplicated verbatim in
+  // tui-render.test.ts.
+  mock.restore();
 });
 
 describe("real shared bridge under a 1000-message ingest burst (#262)", () => {

@@ -32,9 +32,52 @@ const mappedTheme = {
   track: "#111",
 };
 
+// --- explicit mock scope (issue #262) ---------------------------------------
+// `bun test` shares ONE module registry across every file of a run, and Bun
+// 1.4's `mock.restore()` restores spies but does NOT remove `mock.module()`
+// overrides (verified: docs "mock.restore() doesn't remove module mocks").
+// So a module mock installed here would be inherited by every later file —
+// e.g. tui-status-stress.test.ts needs the REAL `createSharedSlotStatusBridge`.
+// Rule that makes this file order-independent: every package mock below is
+// PARTIAL — it spreads the real entry and overrides only what this file needs —
+// so exports another file relies on stay real no matter which file runs first.
+const noop = () => undefined;
+function createSignal<T>(value: T) {
+  let current = value;
+  return [
+    () => current,
+    (next: T | ((prev: T) => T)) => {
+      current = typeof next === "function" ? (next as (prev: T) => T)(current) : next;
+    },
+  ] as const;
+}
+
+// The real plugin-lib TUI entry imports the host-runtime virtual modules, so
+// they must exist before it can be loaded below. Same shims as
+// tui-status-stress.test.ts — identical registrations, so sharing is harmless.
+mock.module("opentui:runtime-module:solid-js", () => ({
+  For: noop,
+  Show: noop,
+  createEffect: noop,
+  createMemo: (fn: () => unknown) => fn,
+  createSignal,
+  onMount: noop,
+  onCleanup: noop,
+}));
+mock.module("opentui:runtime-module:%40opentui%2Fsolid%2Fjsx-runtime", () => ({
+  jsx: noop,
+  jsxs: noop,
+  Fragment: Symbol.for("fragment"),
+}));
+
+// Capture the real entry BEFORE mocking it, so the partial mock can extend it.
+const realTui = await import("@four-bytes/opencode-plugin-lib/tui");
+
 // Registry-aware hook mock: the first mount creates the fake bridge, every later
 // call returns the same instance — exactly what plugin-lib does per filter.
+// Everything else (`createSharedSlotStatusBridge`, …) stays the real export.
 mock.module("@four-bytes/opencode-plugin-lib/tui", () => ({
+  ...realTui,
   useSlotStatusBridge: (renderer: unknown, options: unknown) => {
     hookCalls.push({ renderer, options });
     if (!shared) {
@@ -45,7 +88,10 @@ mock.module("@four-bytes/opencode-plugin-lib/tui", () => ({
   },
 }));
 
+// Same partial-mock rule as above: only the three names below are faked.
+const realTuiComponents = await import("@four-bytes/opencode-plugin-lib/tui-components");
 mock.module("@four-bytes/opencode-plugin-lib/tui-components", () => ({
+  ...realTuiComponents,
   StatusPanel: (props: unknown) => ({ type: "StatusPanel", props }),
   StatusLine: (props: unknown) => ({ type: "StatusLine", props }),
   statusThemeFromOpencode: (theme: unknown) => {
@@ -54,6 +100,8 @@ mock.module("@four-bytes/opencode-plugin-lib/tui-components", () => ({
   },
 }));
 
+// Complete by construction: the real `@opentui/solid/jsx-runtime` exports
+// exactly Fragment/jsx/jsxs/jsxDEV, all of them faked here.
 mock.module("@opentui/solid/jsx-runtime", () => {
   // `type` is the component function (not a string tag). Keep the function name
   // for descriptor assertions and the function itself so a walker can resolve a
@@ -147,7 +195,10 @@ beforeEach(() => {
 });
 
 afterAll(() => {
-  if (typeof mock.restore === "function") mock.restore();
+  // Restores spies and mock functions. This does NOT remove `mock.module()`
+  // overrides (Bun 1.4), which is exactly why every module mock in this file is
+  // partial — see the "explicit mock scope" block at the top.
+  mock.restore();
 });
 
 describe("one own-status bridge created at mount (#262)", () => {
