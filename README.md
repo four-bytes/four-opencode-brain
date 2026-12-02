@@ -109,6 +109,8 @@ src/
 
 Apache-2.0 © [Four Bytes / Four Flames GmbH & Co. KG](https://fourbytes.de)
 
+Third-party attributions: see [NOTICE](NOTICE).
+
 ---
 
 > If this plugin saves you tokens, consider leaving a ⭐ on [GitHub](https://github.com/four-bytes/four-opencode-brain).
