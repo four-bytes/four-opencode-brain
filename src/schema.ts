@@ -3,6 +3,7 @@ import { mkdirSync, statSync } from "fs";
 import { join, dirname } from "path";
 import { log } from "./logger";
 import { loadVec0 } from "./embed/extensionLoader";
+import { ensureExtensionCapableSqlite } from "./embed/customSqlite";
 import { getConfig } from "./config";
 
 // ---------------------------------------------------------------------------
@@ -156,6 +157,11 @@ export function openDatabase(dbPath?: string): Database {
   const resolvedPath = resolveDatabasePath(dbPath);
 
   mkdirSync(dirname(resolvedPath), { recursive: true });
+
+  // macOS: swap in a libsqlite3 that allows extension loading BEFORE the first
+  // handle exists (Bun links Apple's extension-disabled build). Idempotent and
+  // a no-op elsewhere; failure falls through to the FTS-only path.
+  ensureExtensionCapableSqlite();
 
   const db = new Database(resolvedPath);
   db.exec("PRAGMA journal_mode=WAL;");

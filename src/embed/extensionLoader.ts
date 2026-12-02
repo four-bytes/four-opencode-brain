@@ -1,19 +1,25 @@
 // ---------------------------------------------------------------------------
-// Vec0 extension loader — loads the vec0 SQLite extension from the build
-// output at dist/extensions/<platform>/vec0.so (produced by scripts/build-vec.sh).
-// No cache fallback — only the shipped build output is used.
-// 
+// Vec0 extension loader — resolves the vec0 SQLite extension, preferring the
+// npm package (`sqlite-vec` + its platform package `sqlite-vec-<os>-<arch>`)
+// and falling back to the build output at dist/extensions/<platform>/vec0.<ext>
+// (so a clone-and-build keeps working).
+//
 // Per-handle loading via WeakSet: each Database handle independently loads
 // the extension. The RAG plugin loads once per server instance; the brain
 // plugin opens a fresh handle per tool call — so we track per-handle.
+//
+// Contract: loadVec0(db) never throws. It returns false and records
+// getVec0Error() when no extension could be loaded; callers then degrade to
+// non-vector search (FTS5 plus the SQL LIKE chunk fallback in search/unified.ts).
 // ---------------------------------------------------------------------------
 
 import { join } from "path";
 import { existsSync } from "fs";
-import type { Database } from "bun:sqlite";
+import { fileURLToPath } from "url";
+import { Database } from "bun:sqlite";
 
 /**
- * Platform directory name for SQLite extensions.
+ * Platform directory name for SQLite extensions (build-output fallback).
  */
 function platformDir(): string | null {
   const { platform, arch } = process;
@@ -36,6 +42,51 @@ function extSuffix(): string {
 }
 
 /**
+ * Resolve the extension shipped by the `sqlite-vec` npm package.
+ *
+ * Mirrors the package's own `getLoadablePath()`: the main package only proxies
+ * to an optional platform package, whose export map exposes `./vec0.<ext>`.
+ * `import.meta.resolve` keeps this synchronous and lets a missing platform
+ * package degrade instead of throwing at module load.
+ */
+function packageVec0Path(): string | null {
+  const osName = process.platform === "win32" ? "windows" : process.platform;
+  const packageName = `sqlite-vec-${osName}-${process.arch}`;
+  try {
+    const resolved = import.meta.resolve(`${packageName}/vec0.${extSuffix()}`);
+    return resolved.startsWith("file:") ? fileURLToPath(resolved) : resolved;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Ordered candidate paths for vec0: npm package first, then build output.
+ * Empty when the platform is unsupported.
+ *
+ * 1. npm package: sqlite-vec-<os>-<arch>/vec0.<ext>
+ * 2. process.cwd()/dist/extensions/<platform>/vec0.<ext>        (dev mode)
+ * 3. import.meta.dir/extensions/<platform>/vec0.<ext>           (bundled dist/)
+ * 4. ../../dist/extensions/<platform>/vec0.<ext>                (from src/embed/)
+ */
+export function vec0Candidates(): string[] {
+  const pDir = platformDir();
+  if (!pDir) return [];
+
+  const ext = extSuffix();
+  const fileName = `vec0.${ext}`;
+  const fromPackage = packageVec0Path();
+  const resolved = import.meta.dir;
+
+  return [
+    ...(fromPackage ? [fromPackage] : []),
+    join(process.cwd(), "dist", "extensions", pDir, fileName),
+    join(resolved, "extensions", pDir, fileName),
+    join(resolved, "..", "..", "dist", "extensions", pDir, fileName),
+  ];
+}
+
+/**
  * Per-handle tracking: which Database handles already have vec0 loaded.
  * WeakSet allows GC of closed handles without explicit bookkeeping.
  */
@@ -52,9 +103,53 @@ let lastError: string | null = null;
  */
 let anyLoaded = false;
 
+const INIT_FN = "sqlite3_vec_init";
+
+/**
+ * Try to load vec0 from an explicit list of paths, trying every existing
+ * candidate in order until one loads.
+ *
+ * Falling through matters: a candidate can exist yet be unloadable (corrupt
+ * file, wrong architecture, stale ABI). The first existing path winning would
+ * then mask a valid fallback further down the list.
+ *
+ * Never throws; on failure returns false and sets getVec0Error() to the last
+ * attempt's error. A successful load clears it.
+ * Exported so the graceful degradation path can be exercised in tests.
+ */
+export function loadVec0FromPaths(
+  db: Database,
+  paths: readonly string[],
+  initFn: string = INIT_FN,
+): boolean {
+  if (loadedHandles.has(db)) return true;
+
+  const existing = paths.filter((p) => p.length > 0 && existsSync(p));
+  if (existing.length === 0) {
+    lastError = `Extension not found (tried: ${paths.join(", ") || "no candidates"})`;
+    return false;
+  }
+
+  let failure: string | null = null;
+  for (const candidate of existing) {
+    try {
+      db.loadExtension(candidate, initFn);
+      loadedHandles.add(db);
+      anyLoaded = true;
+      lastError = null;
+      return true;
+    } catch (err: unknown) {
+      failure = `Failed to load vec0 extension (${candidate}): ${err instanceof Error ? err.message : String(err)}`;
+    }
+  }
+
+  lastError = failure;
+  return false;
+}
+
 /**
  * Try to load vec0 extension into the given database handle.
- * Looks only at dist/extensions/<platform>/vec0.<ext> — the shipped build output.
+ * Resolves from the npm package first, then the shipped build output.
  * Returns true if loaded successfully (or already loaded on this handle),
  * false if extension not found or load failed.
  */
@@ -62,49 +157,13 @@ export function loadVec0(db: Database): boolean {
   // Already loaded on this handle
   if (loadedHandles.has(db)) return true;
 
-  const pDir = platformDir();
-  if (!pDir) {
+  const candidates = vec0Candidates();
+  if (candidates.length === 0) {
     lastError = `Unsupported platform: ${process.platform}-${process.arch}`;
     return false;
   }
 
-  const ext = extSuffix();
-  const initFn = "sqlite3_vec_init";
-
-  // Try multiple locations for the extension:
-  // 1. process.cwd()/dist/extensions/<platform>/vec0.<ext> (development mode)
-  // 2. import.meta.dir/extensions/<platform>/vec0.<ext> (bundled under dist/)
-  // 3. ../../dist/extensions/<platform>/vec0.<ext> (from src/embed/ to project root)
-  const resolved = import.meta.dir;
-  const candidates = [
-    join(process.cwd(), "dist", "extensions", pDir, `vec0.${ext}`),
-    join(resolved, "extensions", pDir, `vec0.${ext}`),
-    join(resolved, "..", "..", "dist", "extensions", pDir, `vec0.${ext}`),
-  ];
-  
-  let localPath = "";
-  for (const candidate of candidates) {
-    if (existsSync(candidate)) {
-      localPath = candidate;
-      break;
-    }
-  }
-
-  if (!localPath) {
-    lastError = `Extension not found (tried: ${candidates.join(", ")})`;
-    return false;
-  }
-
-  try {
-    db.loadExtension(localPath, initFn);
-    loadedHandles.add(db);
-    anyLoaded = true;
-    lastError = null;
-    return true;
-  } catch (err: unknown) {
-    lastError = `Failed to load vec0 extension: ${err instanceof Error ? err.message : String(err)}`;
-    return false;
-  }
+  return loadVec0FromPaths(db, candidates);
 }
 
 /**

@@ -88,7 +88,19 @@ After installation, the brain auto-ingests your project on startup (git repos on
 
 - **Bun** ≥ 1.0
 - **opencode** with plugin support
-- **vec0** SQLite extension (bundled for linux-x64, linux-arm64, darwin-x64, darwin-arm64)
+- **vec0** SQLite extension — ships with the `sqlite-vec` npm package (platform
+  package chosen by `os`/`cpu`: linux-x64, linux-arm64, darwin-x64, darwin-arm64,
+  win32-x64; no vendored binary in `dist/`). On macOS, Bun links Apple's SQLite
+  with extension loading disabled, so the plugin switches to Homebrew's
+  libsqlite3 when present. If vec0 cannot be loaded (unsupported platform,
+  missing package, macOS without Homebrew SQLite), hybrid search degrades to
+  non-vector search (FTS5 plus a SQL LIKE chunk fallback) — nothing fails.
+- **Only Linux is verified.** CI runs `ubuntu-latest` and that is the only
+  platform these tests execute on. The macOS dylib switch is implemented but
+  **untested** — there is no macOS machine and no macOS CI runner behind this
+  project, so the candidate resolution is best-effort. If it does not resolve on
+  a given Mac, search falls back to FTS5 and nothing breaks, but no verified
+  macOS support is claimed.
 
 ## Architecture
 

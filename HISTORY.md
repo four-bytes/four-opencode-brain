@@ -1,5 +1,24 @@
 # Changelog
 
+## v1.11.0 (2026-12-02)
+
+### Changed
+
+- The vec0 extension now ships with the `sqlite-vec` npm package instead of a vendored binary. `sqlite-vec` is a normal dependency, its platform package (`sqlite-vec-<os>-<arch>`, os/cpu selected) is resolved at runtime, and `Bun.build` keeps it `external` so nothing is inlined. `src/embed/extensionLoader.ts` resolves the package path first and keeps the old three-path `dist/extensions/...` filesystem loop as the fallback, so a clone-and-build still works; `loadVec0(db)` still never throws (false + `getVec0Error()`), with the per-handle `WeakSet` and `anyLoaded` flag unchanged (#276). An existing-but-unloadable candidate (corrupt file, wrong ABI) no longer stops resolution: every existing candidate is tried in order, and `getVec0Error()` records only the last attempt's error.
+- `scripts/build-vec.sh` no longer downloads or extracts vec0 (no GitHub release URL, no platform matrix, no tarball cache) and is now WASM-only: it copies the Tree-sitter grammars into `dist/`. Filename kept, header renamed accordingly.
+
+### Fixed
+
+- vec0 now loads on macOS (#277). Bun links Apple's SQLite there, where extension loading is disabled; `openDatabase()` calls the new `ensureExtensionCapableSqlite()` (`src/embed/customSqlite.ts`) before the first `new Database()`, which tries `Database.setCustomSQLite()` against the Homebrew arm64/x64 dylibs. `/usr/lib/libsqlite3.dylib` is deliberately excluded: Apple's build uses `SQLITE_OMIT_LOAD_EXTENSION`, yet `setCustomSQLite()` accepts it and returns true, which would fake success while `loadExtension` still fails. Idempotent, no-op on linux/win32; when no candidate exists or the call fails it logs `vec0 unavailable on macOS: no libsqlite3 with extension loading` and the existing FTS fallback applies.
+
+### Known gaps
+
+- **The macOS path is implemented but untested.** There is no macOS machine and no macOS CI runner for this project (CI is `ubuntu-latest` only), so candidate resolution is best-effort and the Darwin branch has never executed in a test. If it fails on a given Mac, search degrades to FTS5 as described above. Do not read this entry as verified macOS support.
+
+### Tests
+
+- `test/embed.test.ts` loads vec0 from the installed npm package (asserting the package path is candidate #1), and covers the graceful path: a missing/unresolvable extension returns `false` without throwing. The macOS shim is asserted to be a no-op off Darwin, and the candidate list is asserted to be Homebrew-only (a plain array check that runs on any platform). That is the limit of the macOS coverage: the Darwin branch itself never executes in these tests.
+
 ## v1.10.1 (2026-12-02)
 
 ### Fixed
