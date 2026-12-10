@@ -1,3 +1,5 @@
+import { statSync } from "node:fs";
+import { log } from "./logger";
 import type { PluginInput } from "@opencode-ai/plugin";
 import { createStatusReporter } from "@four-bytes/opencode-plugin-lib";
 import type {
@@ -140,9 +142,45 @@ export function initVersion(v: string): void {
   publishStatus(toReportStatus("ready"));
 }
 
+/**
+ * The overview the home panel shows, as one debug payload (#292): state,
+ * summary, version, progress and the DB size — never paths beyond the DB,
+ * never secrets.
+ */
+export function sessionStartStatus(dbPath?: string): Record<string, unknown> {
+  const payload: Record<string, unknown> = {
+    state: _current.state,
+    summary: _current.summary,
+    version: _current.version ?? _version,
+  };
+  if (_current.progress) payload.progress = _current.progress;
+  if (dbPath) {
+    try {
+      payload.dbSizeMb = Math.round(statSync(dbPath).size / 1048576);
+    } catch {
+      payload.dbSizeMb = null;
+    }
+  }
+  return payload;
+}
+
+let _dbPathForStatus: string | undefined;
+
+/** DB path for the session-start debug overview; set once at activation. */
+export function setStatusDbPath(path: string | undefined): void {
+  _dbPathForStatus = path;
+}
+
 export function setSessionId(id: string): void {
   if (id === _sessionId) return;
   _sessionId = id;
+  // One debug overview per session start (#292), next to the status replay.
+  // Through brain's logger, so it reaches the V1 client and the V2 sink alike;
+  // the key carries the session id so the per-key rate limit never drops it.
+  log("info", `plugin.status:${id}`, "plugin.status", {
+    sessionID: id,
+    ...sessionStartStatus(_dbPathForStatus),
+  });
   // A TUI can attach after startup (restart/continue). Replay the retained
   // snapshot so it never stays on an empty/"connecting" placeholder — the
   // replay is deduped, so an unchanged snapshot does not publish again.
