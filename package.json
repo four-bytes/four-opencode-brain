@@ -24,7 +24,7 @@
     "four-bytes"
   ],
   "dependencies": {
-    "@four-bytes/opencode-plugin-lib": "github:four-bytes/four-opencode-plugin-lib#v0.16.0",
+    "@four-bytes/opencode-plugin-lib": "github:four-bytes/four-opencode-plugin-lib#v0.17.0",
     "@opencode-ai/plugin": "1.16.2",
     "@opencode/plugin": "2.4.3",
     "@opentui/core": ">=0.8.0",
