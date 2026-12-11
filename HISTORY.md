@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.13.0 (2026-12-10)
+
+### Changed
+
+- The status shows in two rows in the sidebar (#292). Busy, warn and error: row 1 shows the symbol, a bold **Brain** label and, flush right, the count and progress bar; row 2 shows the detail at full width. A long detail no longer pushes the bar onto a second line. Idle: one row, **Brain** 🧠 `<version>`. The home panel is centred. The switching lives in `@four-bytes/opencode-plugin-lib` 0.17.0 (`label`, `labelColor`, `idleText`), so `src/tui.tsx` keeps no reactive state of its own and still passes the #262 guards.
+- `@four-bytes/opencode-plugin-lib` v0.16.0 → v0.17.0.
+
+### Added
+
+- At session start brain logs a `plugin.status` debug event (#292): state, summary, version, progress if any and DB size in MB.
+
 ## v1.12.3 (2026-12-02)
 
 ### Security

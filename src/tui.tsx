@@ -87,23 +87,31 @@ export function HomeStatus(props: BrainStatusProps) {
   );
 }
 
-/** Session sidebar line; same shared bridge and theme as the home panel. */
+/**
+ * Session sidebar line; same shared bridge and theme as the home panel.
+ * Idle: one identity row `Brain 🧠 <version>` (#255), the label in the host's
+ * base text token (#283). Busy / warn / error: the stacked StatusLine — row 1
+ * symbol + `Brain` + progress bar, row 2 the detail at full width (#292).
+ * plugin-lib >= 0.17 switches between both (`label` / `idleText`), so this file
+ * keeps no own reactive state (#262 guards).
+ */
 export function SidebarStatus(props: BrainStatusProps) {
   const bridge = useSlotStatusBridge(props.host.renderer, { plugin: BRAIN_PLUGIN_ID });
   return (
-    <StatusLine statuses={bridge.statuses} theme={statusTheme(props.host)} />
+    <StatusLine
+      statuses={bridge.statuses}
+      theme={statusTheme(props.host)}
+      label="Brain"
+      labelColor={props.host.text}
+      idleText={`🧠 ${VERSION}`}
+    />
   );
 }
 
-/** Sidebar slot: keeps the #255 identity header, then the shared StatusLine. */
+/** Sidebar slot: the identity row and the status share one StatusLine (#292). */
 export function SidebarSlot(props: BrainStatusProps) {
-  const muted = statusTheme(props.host).muted;
   return (
     <box width="100%" flexDirection="column">
-      <box flexDirection="row">
-        <text fg={props.host.text}><b>Brain</b></text>
-        <text fg={muted}> 🧠 {VERSION}</text>
-      </box>
       <SidebarStatus host={props.host} />
     </box>
   );

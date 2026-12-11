@@ -192,16 +192,6 @@ function textOf(nodes: readonly Descriptor[]): string {
   return out;
 }
 
-/** The identity header's `<text><b>Brain</b></text>` label descriptor. */
-function brainLabel(nodes: readonly Descriptor[]): Descriptor | undefined {
-  return nodes.find((node) => {
-    if (node.type !== "text") return false;
-    const children = node.props?.children;
-    const list = Array.isArray(children) ? children : [children];
-    return list.some((child) => (child as Descriptor | undefined)?.type === "b");
-  });
-}
-
 beforeEach(() => {
   hookCalls = [];
   created = 0;
@@ -295,9 +285,13 @@ describe("SidebarSlot keeps the #255 identity header (#262)", () => {
     expect(slot.type).toBe("box");
 
     const nodes = walk(slot);
-    expect(nodes.some((n) => n.type === "StatusLine")).toBe(true);
     expect(nodes.some((n) => n.type === "SidebarStatus")).toBe(true);
-    expect(textOf(nodes)).toContain(`🧠 ${VERSION}`);
+    // #292: the identity row lives in the shared StatusLine (label + idleText),
+    // so header and status never stack into three rows.
+    const line = nodes.find((n) => n.type === "StatusLine")!;
+    expect(line).toBeDefined();
+    expect(line.props.label).toBe("Brain");
+    expect(line.props.idleText).toBe(`🧠 ${VERSION}`);
   });
 });
 
@@ -402,8 +396,9 @@ describe("V2 slot entry (#281)", () => {
 
     expect(nodes.some((node) => node.type === "StatusLine")).toBe(true);
     expect(nodes.some((node) => node.type === "SidebarSlot")).toBe(true);
-    expect(textOf(nodes)).toContain("Brain");
-    expect(textOf(nodes)).toContain(`🧠 ${VERSION}`);
+    const line = nodes.find((node) => node.type === "StatusLine")!;
+    expect(line.props.label).toBe("Brain");
+    expect(line.props.idleText).toBe(`🧠 ${VERSION}`);
     expect(nodes.find((node) => node.type === "StatusLine")!.props.statuses).toBe(
       shared!.statuses,
     );
@@ -478,9 +473,9 @@ describe("identity header uses the host text token (#283)", () => {
     const { api, theme } = makeApi();
     const slot = tuiModule.SidebarSlot({ host: host(api) }) as Descriptor;
 
-    const label = brainLabel(walk(slot));
-    expect(label).toBeDefined();
-    expect(label!.props.fg).toBe(theme.text);
+    // #292: the label colour is handed to the shared StatusLine.
+    const line = walk(slot).find((node) => node.type === "StatusLine")!;
+    expect(line.props.labelColor).toBe(theme.text);
   });
 
   test("V2 label carries context.theme.text.base", () => {
@@ -490,9 +485,8 @@ describe("identity header uses the host text token (#283)", () => {
     const nodes = walk(
       claims.find((claim) => claim.path === "sidebar.content")!.render({ sessionID: "ses_1" }),
     );
-    const label = brainLabel(nodes);
-    expect(label).toBeDefined();
-    expect(label!.props.fg).toBe(V2_THEME.text.base);
+    const line = nodes.find((node) => node.type === "StatusLine")!;
+    expect(line.props.labelColor).toBe(V2_THEME.text.base);
   });
 });
 

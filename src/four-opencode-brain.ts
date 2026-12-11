@@ -2,7 +2,7 @@ import type { PluginInput, Hooks } from "@opencode-ai/plugin";
 import { define } from "@opencode/plugin/promise/plugin";
 import { sessionCache } from "./cache";
 import { log, setSilent, setLogClient, setLogSink } from "./logger";
-import { initBrainDatabase, checkpointDatabase } from "./schema";
+import { initBrainDatabase, checkpointDatabase, resolveDatabasePath } from "./schema";
 import { ingestPath } from "./ingest";
 import { resolveFiles } from "./ingest/loader";
 import { getVec0Error, isVec0Loaded } from "./embed/extensionLoader";
@@ -31,7 +31,7 @@ import {
 } from "./ingest/deferred";
 import { VERSION } from "./shared";
 
-import { updateStatus, reportStatus, initStatus, initVersion, setSessionId, clearBrainStatus, toast } from "./status";
+import { updateStatus, reportStatus, initStatus, initVersion, setSessionId, setStatusDbPath, clearBrainStatus, toast } from "./status";
 
 const PLUGIN_ID = "four-opencode-brain";
 
@@ -65,6 +65,7 @@ interface BootstrapResult {
 function bootstrapBrain({ directory, projectDirectory, client, runtime }: BootstrapOptions): BootstrapResult {
   sessionCache.reset();
   initStatus(client, directory);
+  setStatusDbPath(resolveDatabasePath());
   if (runtime === "v1") {
     setLogClient(client);
     setLogSink(null);
