@@ -4,7 +4,7 @@
 #
 # Drives a real opencode TUI in a private tmux server against a synthetic,
 # throwaway config and project. It NEVER reads, copies or writes the real
-# ~/.config/opencode or ~/.personal-config: the child runs with `env -i` and a
+# opencode config or any personal configuration: the child runs with `env -i` and a
 # throwaway HOME plus throwaway XDG dirs.
 set -euo pipefail
 
@@ -197,7 +197,7 @@ echo "  - a final ok/warn/error summary appears once ingest ends"
 echo "  - no frozen frame (this script exits non-zero if it freezes)"
 echo "  - CPU decays after ingest (no sustained 20-45% plateau)"
 echo "  - HOME/XDG dirs were throwaway: $TMP/home, $TMP/config, $TMP/data,"
-echo "    $TMP/cache, $TMP/state — never ~/.config/opencode or ~/.personal-config"
+echo "    $TMP/cache, $TMP/state — never your opencode config or personal configuration"
 
 if [ "$frozen" -eq 1 ]; then
   exit 1

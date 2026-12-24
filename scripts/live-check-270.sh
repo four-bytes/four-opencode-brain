@@ -11,7 +11,7 @@
 #   - with --live: launches opencode against the worktree build inside an
 #     isolated HOME / XDG_CONFIG_HOME / XDG_DATA_HOME under a temp dir.
 #
-# This script never writes to ~/.config/opencode or ~/.personal-config. The
+# This script never writes to the opencode config or any personal configuration. The
 # contract check runs with HOME pointed at a temp dir so nothing the plugin
 # installs (e.g. slash commands) lands in the real user config. The default
 # (no flag) never launches opencode and touches no user config.
@@ -135,7 +135,7 @@ case "${1:-}" in
 
     RESOLVED_CONFIG="$(cd "$XDG_CONFIG_HOME" && pwd -P)"
     case "$RESOLVED_CONFIG" in
-      /home/robby/.config|/home/robby/.config/*)
+      "$HOME/.config"|"$HOME/.config"/*)
         echo "Refusing: XDG_CONFIG_HOME resolves under ~/.config ($RESOLVED_CONFIG)" >&2
         exit 1
         ;;
