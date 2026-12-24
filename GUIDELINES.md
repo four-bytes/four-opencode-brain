@@ -28,7 +28,7 @@
 - LF line endings
 - UTF-8 encoding (support umlauts: ä ö ü ß)
 - `.local.md` files are gitignored — use for personal dev config
-- No personal paths in committed code (no `/home/`, `~/.personal-config/`)
+- No personal paths in committed code (no home directories, no personal configuration folders)
 
 ## Plugin Structure
 ```
