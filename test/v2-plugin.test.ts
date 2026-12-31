@@ -5,6 +5,7 @@
 // `session.hook`, `session.context`, `event.subscribe`.
 // ---------------------------------------------------------------------------
 
+import { openDatabase } from "../src/schema";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -342,29 +343,25 @@ describe("V2 setup", () => {
     await (cleanup as () => Promise<void>)();
   });
 
-  test("session.idle auto-captures user turns but ignores system/synthetic text", async () => {
-    const { ctx, registered, push, setContextMessages } = createFakeContext();
+  test("session.idle writes user turns to the diary but ignores system/synthetic text", async () => {
+    const { ctx, push, setContextMessages } = createFakeContext();
     const cleanup = await setupPlugin(ctx);
+    const diary = (session: string): string | undefined => {
+      const db = openDatabase();
+      const row = db.query<{ content: string }, [string]>("SELECT content FROM diary_entries WHERE id = ?").get(`session:${session}`);
+      db.close();
+      return row?.content;
+    };
 
-    const memory = registered.find((tool) => tool.name === "brain_memory");
-
-    // A system message with decision text must not be auto-captured.
-    setContextMessages([
-      { type: "system", text: "we considered zorblax but chose frobnicator" },
-    ]);
+    setContextMessages([{ type: "system", text: "zorblax" }]);
     push({ type: "session.idle", data: { sessionID: "sid-system" } });
     await flush();
-    const miss = await memory?.execute({ mode: "search", query: "zorblax" }, makeToolContext());
-    expect(miss?.content).not.toContain("zorblax");
+    expect(diary("sid-system") ?? "").not.toContain("zorblax");
 
-    // A user turn with decision text is captured (V1 parity: conversational only).
-    setContextMessages([
-      { type: "user", text: "we considered quokka but chose defenestrator" },
-    ]);
+    setContextMessages([{ type: "user", text: "quokka" }]);
     push({ type: "session.idle", data: { sessionID: "sid-user" } });
     await flush();
-    const hit = await memory?.execute({ mode: "search", query: "quokka" }, makeToolContext());
-    expect(hit?.content).toContain("quokka");
+    expect(diary("sid-user")).toContain("quokka");
 
     await (cleanup as () => Promise<void>)();
   });

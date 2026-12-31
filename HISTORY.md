@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.13.0 (2026-12-31)
+
+### Changed
+
+- Nothing is captured from keywords or phrases any more; explicit triggers ("remember this:") stay. The diary holds one entry per session, updated on each idle (#294).
+
+### Added
+
+- `scripts/cleanup-noise.ts <brain.db> [--apply]` (run from a checkout) removes what the former capture wrote: counts only by default; with `--apply` it writes and checks a backup first. Old diary rows name no session, so only rows with the same text snippet are collapsed.
+
 ## v1.12.3 (2026-12-02)
 
 ### Security

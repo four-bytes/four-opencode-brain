@@ -248,3 +248,13 @@ export function diaryAdd(db: Database, entry: DiaryInput): void {
     [id, date, now, entry.title, entry.content],
   );
 }
+
+/** The one diary entry of a session: written on its first idle, replaced on later ones. */
+export function diaryUpsertSession(db: Database, sessionId: string, entry: DiaryInput): void {
+  db.run(
+    `INSERT INTO diary_entries (id, date, timestamp, title, content) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET date = excluded.date, timestamp = excluded.timestamp,
+       title = excluded.title, content = excluded.content`,
+    [`session:${sessionId}`, entry.date ?? today(), new Date().toISOString(), entry.title, entry.content],
+  );
+}
