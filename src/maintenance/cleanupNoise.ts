@@ -18,12 +18,13 @@ const DRAFT = `kind = 'decision' AND entity_type = 'decision' AND review_state =
 const SELECTIONS = {
   errorMemories: {
     table: "memories",
-    where: "type = 'error' AND ',' || tags || ',' LIKE '%,auto-captured,%'",
+    where: `type = 'error' AND ',' || tags || ',' LIKE '%,auto-captured,%'
+      AND title LIKE 'Repeated error pattern: %' AND content LIKE 'The keyword "%'`,
   },
   // Found through their entries, so before those go.
   decisionMemories: {
     table: "memories",
-    where: `type = 'decision' AND tags IS NULL AND content IN (
+    where: `type = 'decision' AND tags IS NULL AND title = substr(content, 1, 80) AND content IN (
       SELECT description FROM knowledge_entries WHERE title = 'Decision: considered alternative' AND ${DRAFT})`,
   },
   decisionDrafts: { table: "knowledge_entries", where: DRAFT },

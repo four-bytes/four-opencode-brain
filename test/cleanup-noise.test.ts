@@ -15,7 +15,12 @@ describe("cleanup of the captured noise", () => {
   const path = join(dir, "brain.db");
   const db = new Database(path);
   createSchema(db);
-  memoryAdd(db, { type: "error", title: "Repeated error pattern: bug", content: "noise", tags: "error,bug,auto-captured" });
+  memoryAdd(db, { type: "error", title: "Repeated error pattern: bug", content: 'The keyword "bug" appeared 2 times', tags: "error,bug,auto-captured" });
+  memoryAdd(db, { type: "error", title: "my note", content: "tagged by hand", tags: "auto-captured" });
+  const considered = "we considered a but chose b";
+  kbAdd(db, { entry_key: "c1", kind: "decision", title: "Decision: considered alternative", description: considered, entity_type: "decision" });
+  kbReview(db, { entry_key: "c1", kind: "decision", review_state: "draft", confidence: 0.1 });
+  memoryAdd(db, { type: "decision", title: considered, content: considered });
   memoryAdd(db, { type: "error", title: "kept", content: "written by hand" });
   kbAdd(db, { entry_key: "d1", kind: "decision", title: "Decision: I'll use", description: "noise", entity_type: "decision" });
   kbAdd(db, { entry_key: "k1", kind: "fix", title: "kept", description: "by hand", entity_type: "fix" });
@@ -41,8 +46,8 @@ describe("cleanup of the captured noise", () => {
   };
 
   test("only counts without the switch", () => {
-    expect(cleanup(path, false)).toEqual({ errorMemories: 1, decisionMemories: 0, decisionDrafts: 1, duplicateDiary: 1, applied: false });
-    expect(left()).toEqual([3, 4, 5]);
+    expect(cleanup(path, false)).toEqual({ errorMemories: 1, decisionMemories: 1, decisionDrafts: 2, duplicateDiary: 1, applied: false });
+    expect(left()).toEqual([5, 5, 5]);
   });
 
   test("refuses while someone else has the database open", () => {
@@ -51,13 +56,13 @@ describe("cleanup of the captured noise", () => {
     expect(() => cleanup(path, true)).toThrow("in use");
     other.run("ROLLBACK");
     other.close();
-    expect(left()).toEqual([3, 4, 5]);
+    expect(left()).toEqual([5, 5, 5]);
   });
 
   test("backs up, then removes the noise and nothing else", () => {
     const result = cleanup(path, true);
     expect(existsSync(result.backup!)).toBe(true);
-    expect(left()).toEqual([2, 3, 4]);
+    expect(left()).toEqual([3, 3, 4]);
   });
 
   test("refuses to overwrite a backup", () => {
