@@ -59,7 +59,7 @@ interface EmbedJob {
 /** Said when BRAIN_EMBED_ENABLE is set and the model cannot start. */
 export const INIT_FAILED =
   "BRAIN_EMBED_ENABLE is set but real embeddings cannot start, falling back to hash-based ones. " +
-  "Real embeddings need an install from a source checkout or a git dependency (see README).";
+  "Real embeddings work from a source checkout only (see README); the error says what failed.";
 
 export class EmbeddingService {
   private static instance: EmbeddingService;

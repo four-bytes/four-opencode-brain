@@ -4,7 +4,7 @@
 
 ### Fixed
 
-- `BRAIN_EMBED_ENABLE` is documented as needing an install from source or git, and the failure message says so (#289). A packed tarball runs no `prepare` hook, and Bun does not run `postinstall` of dependencies, so no hook can lay the native files out there.
+- `BRAIN_EMBED_ENABLE` is documented as working from a source checkout only (linux-x64, set during `bun install`), and the failure message says so (#289). Installed as a dependency, no hook can lay the native files out.
 
 ## v1.12.3 (2026-12-02)
 

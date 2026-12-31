@@ -104,10 +104,10 @@ After installation, the brain auto-ingests your project on startup (git repos on
 
 ### Real embeddings (`BRAIN_EMBED_ENABLE=1`)
 
-Only for an install from a source checkout or a git dependency: the `prepare` hook lays out the
-`node-llama-cpp` files there. A packed registry install runs no such hook, and Bun does not run
-`postinstall` of dependencies; if the model cannot start, the log says so and hash-based
-embeddings are used.
+Only from a source checkout, on linux-x64, with the variable set during `bun install`: the
+`prepare` hook then lays out the `node-llama-cpp` files. An install as a dependency (registry or
+git) does not get them; if the model cannot start, the log says so and hash-based embeddings are
+used.
 
 ## Architecture
 
