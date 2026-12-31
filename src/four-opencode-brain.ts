@@ -346,9 +346,9 @@ const _serverPlugin = async (input: PluginInput): Promise<Hooks> => {
           text = JSON.stringify(eventInput.event.properties ?? {});
         }
         if (text) {
-          await onSessionIdle(input, text, undefined, input.client, sessionID);
+          await onSessionIdle(input, text, undefined, sessionID);
         } else {
-          log("debug", "autocapture", "No session text to scan for decisions", { sessionID });
+          log("debug", "autocapture", "No session text for the diary", { sessionID });
         }
       }
     },
@@ -470,9 +470,9 @@ const _v2Plugin = define({
                 text = JSON.stringify(event.data ?? {});
               }
               if (text) {
-                await onSessionIdle(undefined, text, undefined, null, sessionID);
+                await onSessionIdle(undefined, text, undefined, sessionID);
               } else {
-                log("debug", "autocapture", "No session text to scan for decisions", { sessionID });
+                log("debug", "autocapture", "No session text for the diary", { sessionID });
               }
             }
           } catch (err) {

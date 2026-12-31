@@ -13,7 +13,6 @@ import {
   onSessionIdle,
   extractTriggerContent,
   deriveTitle,
-  scanForDecisions,
 } from "../src/hooks/auto-capture";
 import { createSchema } from "../src/schema";
 import { memoryGet } from "../src/memory/store";
@@ -148,50 +147,6 @@ describe("deriveTitle", () => {
   });
 });
 
-describe("scanForDecisions", () => {
-  test("detects 'I'll use' phrase", () => {
-    const results = scanForDecisions("I'll use React for this project");
-    expect(results.length).toBeGreaterThanOrEqual(1);
-    expect(results[0].phrase).toBe("I'll use");
-  });
-
-  test("detects 'let's go with' phrase", () => {
-    const results = scanForDecisions("let's go with TypeScript");
-    expect(results.length).toBeGreaterThanOrEqual(1);
-    expect(results[0].phrase).toBe("let's go with");
-  });
-
-  test("detects 'decided to' phrase", () => {
-    const results = scanForDecisions("decided to use SQLite");
-    expect(results.length).toBeGreaterThanOrEqual(1);
-  });
-
-  test("detects 'the solution is' phrase", () => {
-    const results = scanForDecisions("the solution is to add a cache layer");
-    expect(results.length).toBeGreaterThanOrEqual(1);
-  });
-
-  test("returns empty for text with no decision keywords", () => {
-    const results = scanForDecisions("What is the weather today?");
-    expect(results.length).toBe(0);
-  });
-
-  test("returns context surrounding matched phrase", () => {
-    const text =
-      "After much consideration, I'll use PostgreSQL for the database layer.";
-    const results = scanForDecisions(text);
-    expect(results.length).toBeGreaterThanOrEqual(1);
-    expect(results[0].context.length).toBeGreaterThan(0);
-  });
-
-  test("returns multiple matches for different decision phrases", () => {
-    const text =
-      "I'll use React. The fix is to add error handling. decided to refactor.";
-    const results = scanForDecisions(text);
-    expect(results.length).toBeGreaterThanOrEqual(3);
-  });
-});
-
 // ---------------------------------------------------------------------------
 // Chat message hook — full integration with :memory: DB
 // ---------------------------------------------------------------------------
@@ -299,10 +254,10 @@ describe("onChatMessage — integration", () => {
 
 describe("onSessionIdle — integration", () => {
   let db: Database;
+  const count = (table: string): number => db.query<{ c: number }, []>(`SELECT COUNT(*) AS c FROM ${table}`).get()!.c;
 
   beforeAll(() => {
     db = new Database(":memory:");
-    db.exec("PRAGMA journal_mode=WAL;");
     db.exec("PRAGMA foreign_keys=ON;");
     createSchema(db);
   });
@@ -311,195 +266,27 @@ describe("onSessionIdle — integration", () => {
     db.close();
   });
 
-  test("creates low-confidence draft knowledge entry for decision text", async () => {
-    await onSessionIdle(
-      mockPluginInput,
-      "After analysis, I'll use PostgreSQL for persistence. The solution is to add connection pooling.",
-      db,
-    );
+  test("captures nothing from words like 'error' or 'I'll use'", async () => {
+    const text = "error error failed bug. I'll use PostgreSQL. we considered x but chose y";
+    await onSessionIdle(mockPluginInput, text, db, "s1");
 
-    // Check that KB entries were created
-    const entries = db
-      .query<{ entry_key: string; confidence: number; review_state: string; kind: string }, []>(
-        "SELECT entry_key, confidence, review_state, kind FROM knowledge_entries WHERE kind = 'decision'",
-      )
-      .all();
-
-    expect(entries.length).toBeGreaterThanOrEqual(1);
-
-    for (const entry of entries) {
-      expect(entry.kind).toBe("decision");
-      expect(entry.confidence).toBe(0.1);
-      expect(entry.review_state).toBe("draft");
-    }
+    expect(count("memories")).toBe(0);
+    expect(count("knowledge_entries")).toBe(0);
   });
 
-  test("uses low confidence (0.1) for auto-captured decisions", async () => {
-    await onSessionIdle(
-      mockPluginInput,
-      "decided to use Redis for caching",
-      db,
-    );
+  test("keeps one diary entry per session over many idles", async () => {
+    for (const text of ["first", "second", "third"]) await onSessionIdle(mockPluginInput, text, db, "s1");
+    await onSessionIdle(mockPluginInput, "other", db, "s2");
 
-    const entry = db
-      .query<{ confidence: number; review_state: string }, []>(
-        "SELECT confidence, review_state FROM knowledge_entries WHERE description LIKE '%Redis for caching%'",
-      )
-      .get();
-
-    expect(entry).not.toBeNull();
-    expect(entry!.confidence).toBe(0.1);
-    expect(entry!.review_state).toBe("draft");
+    expect(count("diary_entries")).toBe(2);
+    const entry = db.query<{ content: string }, []>("SELECT content FROM diary_entries WHERE id = 'session:s1'").get()!;
+    expect(entry.content).toContain("third");
   });
 
-  test("deduplicates — does not create duplicate entries for same decision phrase", async () => {
-    const text = "we'll implement lazy loading for images";
+  test("does nothing without text", async () => {
+    const before = count("diary_entries");
+    await onSessionIdle(mockPluginInput, undefined, db, "s3");
 
-    // Call twice
-    await onSessionIdle(mockPluginInput, text, db);
-    await onSessionIdle(mockPluginInput, text, db);
-
-    const count = db
-      .query<{ c: number }, []>(
-        "SELECT COUNT(*) as c FROM knowledge_entries WHERE kind = 'decision'",
-      )
-      .get()!;
-
-    // Should not have duplicated entries
-    // We created entries in previous tests, but each phrase should be unique
-    const phrases = db
-      .query<{ entry_key: string }, []>(
-        "SELECT entry_key FROM knowledge_entries WHERE kind = 'decision'",
-      )
-      .all();
-
-    const uniqueKeys = new Set(phrases.map((p) => p.entry_key));
-    expect(uniqueKeys.size).toBe(phrases.length);
-  });
-
-  test("does nothing when no decision keywords present", async () => {
-    const beforeCount = db
-      .query<{ c: number }, []>(
-        "SELECT COUNT(*) as c FROM knowledge_entries WHERE kind = 'decision'",
-      )
-      .get()!.c;
-
-    await onSessionIdle(
-      mockPluginInput,
-      "What is the capital of France?",
-      db,
-    );
-
-    const afterCount = db
-      .query<{ c: number }, []>(
-        "SELECT COUNT(*) as c FROM knowledge_entries WHERE kind = 'decision'",
-      )
-      .get()!.c;
-
-    expect(afterCount).toBe(beforeCount);
-  });
-
-  test("does nothing when no text provided", async () => {
-    const beforeCount = db
-      .query<{ c: number }, []>(
-        "SELECT COUNT(*) as c FROM knowledge_entries WHERE kind = 'decision'",
-      )
-      .get()!.c;
-
-    await onSessionIdle(mockPluginInput, undefined, db);
-
-    const afterCount = db
-      .query<{ c: number }, []>(
-        "SELECT COUNT(*) as c FROM knowledge_entries WHERE kind = 'decision'",
-      )
-      .get()!.c;
-
-    expect(afterCount).toBe(beforeCount);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Plugin registration hooks — smoke tests for the handler signatures
-// ---------------------------------------------------------------------------
-
-describe("hook registration handlers", () => {
-  test("system prompt hook appends prompt to system array", async () => {
-    const output = { system: [] as string[] };
-    const hook = async (_input: any, output: { system: string[] }) => {
-      output.system.push(brainSystemPrompt());
-    };
-    await hook({}, output);
-    expect(output.system.length).toBe(1);
-    expect(output.system[0]).toContain("brain_search");
-  });
-
-  test("chat.message handler calls onChatMessage for user messages", async () => {
-    let called = false;
-    const testHandler = async (_input: any, output: any) => {
-      if (output.message?.role === "user" && output.message?.content) {
-        called = true;
-      }
-    };
-
-    await testHandler(
-      {},
-      {
-        message: {
-          role: "user",
-          content: "remember this: test capture",
-        },
-        parts: [],
-      },
-    );
-    expect(called).toBe(true);
-  });
-
-  test("chat.message handler skips assistant messages", async () => {
-    let called = false;
-    const testHandler = async (_input: any, output: any) => {
-      if (output.message?.role === "user" && output.message?.content) {
-        called = true;
-      }
-    };
-
-    await testHandler(
-      {},
-      {
-        message: {
-          role: "assistant",
-          content: "remember this: should not capture",
-        },
-        parts: [],
-      },
-    );
-    expect(called).toBe(false);
-  });
-
-  test("event handler detects session.idle", async () => {
-    let idleDetected = false;
-    const testHandler = async (eventInput: { event: { type: string } }) => {
-      if (eventInput.event.type === "session.idle") {
-        idleDetected = true;
-      }
-    };
-
-    await testHandler({ event: { type: "session.idle" } });
-    expect(idleDetected).toBe(true);
-
-    // Should NOT trigger for other events
-    await testHandler({ event: { type: "session.created" } });
-    // Still true from first call — that's fine, we test the pattern
-  });
-
-  test("event handler ignores non-idle events", async () => {
-    let idleDetected = false;
-    const testHandler = async (eventInput: { event: { type: string } }) => {
-      if (eventInput.event.type === "session.idle") {
-        idleDetected = true;
-      }
-    };
-
-    await testHandler({ event: { type: "session.created" } });
-    expect(idleDetected).toBe(false);
+    expect(count("diary_entries")).toBe(before);
   });
 });
