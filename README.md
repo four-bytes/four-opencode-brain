@@ -102,6 +102,13 @@ After installation, the brain auto-ingests your project on startup (git repos on
   a given Mac, search falls back to FTS5 and nothing breaks, but no verified
   macOS support is claimed.
 
+### Real embeddings (`BRAIN_EMBED_ENABLE=1`)
+
+Only from a source checkout, on linux-x64, with the variable set during `bun install`: the
+`prepare` hook then lays out the `node-llama-cpp` files. An install as a dependency (registry or
+git) does not get them; if the model cannot start, the log says so and hash-based embeddings are
+used.
+
 ## Architecture
 
 ```
