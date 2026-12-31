@@ -10,6 +10,12 @@
 
 - `scripts/cleanup-noise.ts <brain.db> [--apply]` (run from a checkout) removes what the former capture wrote: counts only by default; with `--apply` it writes and checks a backup first. Old diary rows name no session, so only rows with the same text snippet are collapsed.
 
+## v1.12.4 (2026-12-31)
+
+### Fixed
+
+- `BRAIN_EMBED_ENABLE` is documented as working from a source checkout only (linux-x64, set during `bun install`), and the failure message says so (#289). Installed as a dependency, no hook can lay the native files out.
+
 ## v1.12.3 (2026-12-02)
 
 ### Security
@@ -23,11 +29,12 @@
 - The published tarball now contains the built plugin (#278). `package.json` had no `files` field and no `.npmignore`, so npm used `.gitignore` as the packlist and dropped `dist/` — while `main` points at `./dist/four-opencode-brain.js`, `npm pack` shipped 89 files and not one of them `dist/`. The new `files` array (`dist/`, `README.md`, `NOTICE`, `LICENSE`) pins the package contents instead of inferring them: `src/`, `test/`, `scripts/`, `.github/` and the tooling configs no longer ship, and the build output (server bundle, TUI bundle, `.d.ts` files, Tree-sitter WASM) always does.
 - `prepublishOnly` runs `bun run build`, so a publish can no longer ship a stale or missing `dist/`. The rebuild hook for clone installs moved from `postinstall` to `prepare`: `prepare` runs where the source tree exists (`npm`/`bun install` in the repo, `git:` dependencies) and never for consumers of a packed tarball, whereas `postinstall` ran on every consumer install in a package that now ships `dist/` and no `scripts/` — a guaranteed `Module not found "scripts/build.ts"`, exit 1.
 
+- The `brain-cli` bin is a real command again (#278). It pointed at `src/cli.ts`; npm force-includes a bin target but none of its imports, so the installed command died on its first line while `files` kept the rest of `src/` out of the tarball. `src/cli.ts` is now a second `Bun.build` entrypoint emitting `dist/cli.js` (same `target: bun`, same `sqlite-vec` externals, version `define` and minification as the server bundle), the build re-attaches the `#!/usr/bin/env bun` shebang when the bundler drops it, and `bin.brain-cli` points at `dist/cli.js`. `brain-cli --help` and `brain-cli stats` were run from an extracted `npm pack` tarball against a throwaway `BRAIN_HOME`. The CLI's own usage text and error hints name `brain-cli` instead of the repo-only `bun run src/cli.ts` path, which does not exist in an installed package.
+- `exports.*.types` no longer names a file nobody builds (#278). `./dist/four-opencode-brain.d.ts` was declared but never emitted — only the TUI and `shared` declarations existed — so every consumer's `types` resolution dead-ended. The build now runs `tsc --emitDeclarationOnly` into `.cache/types` and promotes the entry declaration to `dist/four-opencode-brain.d.ts`, refusing to finish if that declaration grows any relative reference — import, re-export or inline `import()` type — into a module that does not ship.
+
 ### Tests
 
 - `test/build-guard.test.ts` pins the entry-declaration guard: an accept case with external imports only, eight relative-reference shapes (`import … from`, `export … from`, `export * from`, `export type { } from`, `import("./x").T`, `typeof import("./x")`, `declare module "./x"`, `/// <reference path>`), and the shipped `dist/four-opencode-brain.d.ts` itself. 408 tests (was 405).
-- The `brain-cli` bin is a real command again (#278). It pointed at `src/cli.ts`; npm force-includes a bin target but none of its imports, so the installed command died on its first line while `files` kept the rest of `src/` out of the tarball. `src/cli.ts` is now a second `Bun.build` entrypoint emitting `dist/cli.js` (same `target: bun`, same `sqlite-vec` externals, version `define` and minification as the server bundle), the build re-attaches the `#!/usr/bin/env bun` shebang when the bundler drops it, and `bin.brain-cli` points at `dist/cli.js`. `brain-cli --help` and `brain-cli stats` were run from an extracted `npm pack` tarball against a throwaway `BRAIN_HOME`. The CLI's own usage text and error hints name `brain-cli` instead of the repo-only `bun run src/cli.ts` path, which does not exist in an installed package.
-- `exports.*.types` no longer names a file nobody builds (#278). `./dist/four-opencode-brain.d.ts` was declared but never emitted — only the TUI and `shared` declarations existed — so every consumer's `types` resolution dead-ended. The build now runs `tsc --emitDeclarationOnly` into `.cache/types` and promotes the entry declaration to `dist/four-opencode-brain.d.ts`, refusing to finish if that declaration grows any relative reference — import, re-export or inline `import()` type — into a module that does not ship.
 
 ### Notes
 

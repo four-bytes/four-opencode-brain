@@ -56,6 +56,11 @@ interface EmbedJob {
 // EmbeddingService
 // ---------------------------------------------------------------------------
 
+/** Said when BRAIN_EMBED_ENABLE is set and the model cannot start. */
+export const INIT_FAILED =
+  "BRAIN_EMBED_ENABLE is set but real embeddings cannot start, falling back to hash-based ones. " +
+  "Real embeddings work from a source checkout only (see README); the error says what failed.";
+
 export class EmbeddingService {
   private static instance: EmbeddingService;
 
@@ -137,7 +142,7 @@ export class EmbeddingService {
         log("info", "embedding-service", "Real embedding model loaded successfully");
       } catch (err) {
         this._available = false;
-        log("error", "embedding-service", "Embedding init failed, falling back to hash-based", { error: String(err) });
+        log("error", "embedding-service", INIT_FAILED, { error: String(err) });
       } finally {
         this.initialized = true;
       }
